@@ -1,0 +1,37 @@
+---
+# Default non-sensitive configuration for deploying the Inventaire application.
+# Sensitive values (db_password) MUST be supplied via extra-vars (-e) or pipeline secrets.
+
+app_name: "inventaire"
+app_env: "{{ app_name }}"
+app_version: "1.0.0"
+log_level: "INFO"
+
+# Network & exposure contract (aligned with Terraform NSG)
+# false = Nginx reverse-proxy on :80 (/ -> front, /api & /health -> 127.0.0.1:8000)
+# true  = FastAPI also listens on 0.0.0.0:8000 and frontend calls http://<public_ip>:8000
+expose_api_port_8000: false
+http_port: 80
+api_port: 8000
+api_workers: 2
+
+# Local PostgreSQL configuration (strictly bound to 127.0.0.1)
+db_name: "inventaire"
+db_user: "inventaire"
+db_host: "127.0.0.1"
+db_port: 5432
+db_backup_dir: "/var/backups/inventaire"
+db_backup_retention_days: 7
+
+# Paths & service account on target VM
+app_user: "inventaire"
+app_group: "inventaire"
+backend_root: "/opt/inventaire"
+backend_src_dir: "{{ backend_root }}/backend"
+backend_venv_dir: "{{ backend_root }}/.venv"
+backend_env_dir: "/etc/inventaire"
+backend_env_file: "{{ backend_env_dir }}/backend.env"
+frontend_dir: "/var/www/inventaire"
+
+# CORS origins (comma-separated; tightened to public_ip origin when known)
+allowed_origins: "{{ 'http://' ~ public_ip if (public_ip | default('') | length > 0) else '*' }}"

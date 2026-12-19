@@ -1,0 +1,6 @@
+---
+- name: Restart inventaire-api
+  ansible.builtin.systemd:
+    name: inventaire-api
+    daemon_reload: true
+    state: restarted

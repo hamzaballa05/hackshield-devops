@@ -1,0 +1,163 @@
+"""Automated static and template rendering tests for Crud-app/ansible.
+
+Run from repo root inside WSL/Linux (where ansible-core is installed):
+    python3 -m unittest discover -s ansible/tests -v
+"""
+
+import subprocess
+import unittest
+from pathlib import Path
+
+import yaml
+from ansible.template import Templar
+
+ANSIBLE_DIR = Path(__file__).resolve().parents[1]
+REPO_ROOT = ANSIBLE_DIR.parent
+
+
+def _render_template(rel_path: str, variables: dict) -> str:
+    template_text = (ANSIBLE_DIR / rel_path).read_text(encoding="utf-8")
+    templar = Templar(loader=None, variables=variables)
+    return templar.template(template_text)
+
+
+def _load_defaults() -> dict:
+    return yaml.safe_load((ANSIBLE_DIR / "group_vars" / "all.yml").read_text(encoding="utf-8"))
+
+
+class TestAnsibleStructureAndTemplates(unittest.TestCase):
+    def test_all_yaml_files_parse_cleanly(self):
+        yaml_files = sorted(ANSIBLE_DIR.rglob("*.yml"))
+        self.assertGreaterEqual(len(yaml_files), 8)
+        for path in yaml_files:
+            with self.subTest(path=str(path.relative_to(ANSIBLE_DIR))):
+                parsed = yaml.safe_load(path.read_text(encoding="utf-8"))
+                self.assertIsNotNone(parsed)
+
+    def test_only_ansible_builtin_modules_are_used(self):
+        """Ensures zero external ansible-galaxy collections are required on the pipeline agent."""
+        allowed_keys = {
+            "name", "become", "become_user", "delegate_to", "when", "notify", "listen",
+            "register", "changed_when", "failed_when", "retries", "delay", "until",
+            "loop", "environment", "no_log", "args", "vars", "tags", "block", "rescue", "always",
+        }
+        task_files = list(ANSIBLE_DIR.glob("roles/*/tasks/*.yml")) + list(
+            ANSIBLE_DIR.glob("roles/*/handlers/*.yml")
+        )
+        for path in task_files:
+            tasks = yaml.safe_load(path.read_text(encoding="utf-8"))
+            for task in tasks:
+                module_keys = [k for k in task.keys() if k not in allowed_keys]
+                self.assertEqual(len(module_keys), 1, f"Unexpected keys in {path}: {module_keys}")
+                self.assertTrue(
+                    module_keys[0].startswith("ansible.builtin."),
+                    f"Non-builtin module {module_keys[0]} found in {path}",
+                )
+
+    def test_sensitive_tasks_enforce_no_log(self):
+        pg_tasks = yaml.safe_load(
+            (ANSIBLE_DIR / "roles" / "postgresql" / "tasks" / "main.yml").read_text(encoding="utf-8")
+        )
+        role_task = [t for t in pg_tasks if "password" in t["name"].lower()][0]
+        self.assertTrue(role_task.get("no_log"))
+
+        be_tasks = yaml.safe_load(
+            (ANSIBLE_DIR / "roles" / "backend" / "tasks" / "main.yml").read_text(encoding="utf-8")
+        )
+        env_task = [t for t in be_tasks if "environment file" in t["name"].lower()][0]
+        self.assertTrue(env_task.get("no_log"))
+
+    def test_referenced_repo_source_files_exist(self):
+        self.assertTrue((REPO_ROOT / "backend" / "requirements.txt").is_file())
+        self.assertTrue((REPO_ROOT / "backend" / "app" / "main.py").is_file())
+        for asset in ("index.html", "app.js", "style.css"):
+            self.assertTrue((REPO_ROOT / "frontend" / asset).is_file())
+
+    def test_proxy_mode_templates_with_cli_string_false_and_special_password(self):
+        # Simulates passing -e expose_api_port_8000=false as a CLI string
+        base = _load_defaults()
+        base.update(
+            {
+                "app_name": "inventaire-demo",
+                "public_ip": "20.113.10.5",
+                "db_password": "P@ss/w:o'rd?#%123!",
+                "expose_api_port_8000": "false",
+            }
+        )
+        # Resolve nested defaults first
+        templar = Templar(loader=None, variables=base)
+        resolved = {k: templar.template(v) for k, v in base.items()}
+
+        env_out = _render_template("roles/backend/templates/backend.env.j2", resolved)
+        self.assertIn(
+            "DATABASE_URL=postgresql://inventaire:P%40ss%2Fw%3Ao%27rd%3F%23%25123%21@127.0.0.1:5432/inventaire",
+            env_out,
+        )
+        self.assertIn("ALLOWED_ORIGINS=http://20.113.10.5", env_out)
+
+        svc_out = _render_template("roles/backend/templates/inventaire-api.service.j2", resolved)
+        self.assertIn("--host 127.0.0.1 --port 8000 --workers 2", svc_out)
+        self.assertIn("User=inventaire", svc_out)
+
+        cfg_out = _render_template("roles/frontend/templates/config.js.j2", resolved)
+        self.assertIn('window.API_URL = "";', cfg_out)
+        self.assertIn('window.APP_ENV = "inventaire-demo";', cfg_out)
+
+        nginx_out = _render_template("roles/frontend/templates/nginx-inventaire.conf.j2", resolved)
+        self.assertIn("proxy_pass http://127.0.0.1:8000/health;", nginx_out)
+        self.assertIn("proxy_pass http://127.0.0.1:8000/api/;", nginx_out)
+        self.assertNotIn("limit_req_zone", nginx_out)
+
+    def test_direct_port_8000_mode_when_enabled(self):
+        base = _load_defaults()
+        base.update(
+            {
+                "app_name": "inventaire-direct",
+                "public_ip": "20.113.10.9",
+                "db_password": "StrongPassword1234!",
+                "expose_api_port_8000": "true",
+            }
+        )
+        templar = Templar(loader=None, variables=base)
+        resolved = {k: templar.template(v) for k, v in base.items()}
+
+        svc_out = _render_template("roles/backend/templates/inventaire-api.service.j2", resolved)
+        self.assertIn("--host 0.0.0.0 --port 8000 --workers 2", svc_out)
+
+        cfg_out = _render_template("roles/frontend/templates/config.js.j2", resolved)
+        self.assertIn('window.API_URL = "http://20.113.10.9:8000";', cfg_out)
+
+    def test_all_shell_tasks_pass_posix_sh_syntax_check(self):
+        """Runs `sh -n` on every ansible.builtin.shell script to prevent runtime heredoc/quoting bugs."""
+        files = [ANSIBLE_DIR / "site.yml"] + list(ANSIBLE_DIR.glob("roles/*/tasks/*.yml"))
+        checked = 0
+        for path in files:
+            doc = yaml.safe_load(path.read_text(encoding="utf-8"))
+            task_lists = []
+            if isinstance(doc, list) and doc and "pre_tasks" in doc[0]:
+                for section in ("pre_tasks", "tasks", "post_tasks"):
+                    task_lists.append(doc[0].get(section, []))
+            else:
+                task_lists.append(doc)
+            for tasks in task_lists:
+                for task in tasks:
+                    shell_spec = task.get("ansible.builtin.shell")
+                    if isinstance(shell_spec, dict) and "cmd" in shell_spec:
+                        checked += 1
+                        res = subprocess.run(
+                            ["/bin/sh", "-n"],
+                            input=shell_spec["cmd"],
+                            text=True,
+                            capture_output=True,
+                            check=False,
+                        )
+                        self.assertEqual(
+                            res.returncode,
+                            0,
+                            f"POSIX sh syntax error in {path} ({task['name']}): {res.stderr}",
+                        )
+        self.assertGreaterEqual(checked, 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

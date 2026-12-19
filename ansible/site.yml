@@ -1,0 +1,135 @@
+---
+- name: Deploy Inventaire stack (PostgreSQL + FastAPI + Nginx)
+  hosts: all
+  become: true
+  gather_facts: false
+
+  pre_tasks:
+    - name: Validate required deployment variables before connecting
+      delegate_to: localhost
+      become: false
+      ansible.builtin.assert:
+        that:
+          - app_name is defined and (app_name | string | trim | length > 0)
+          - app_name is match('^[a-z0-9][a-z0-9-]{0,30}$')
+          - public_ip is defined and (public_ip | string | trim | length > 0)
+          - db_password is defined and (db_password | string | length >= 12)
+        fail_msg: >-
+          Missing or invalid required variables. Pass -e app_name=<slug> -e public_ip=<ip>
+          -e db_password=<secret_min_12_chars> (never commit secrets in Git).
+        quiet: true
+
+    - name: Wait for SSH on freshly provisioned Azure VM
+      ansible.builtin.wait_for_connection:
+        connect_timeout: 10
+        sleep: 5
+        delay: 5
+        timeout: 300
+
+    - name: Gather system facts once VM is reachable
+      ansible.builtin.setup:
+
+    - name: Wait for cloud-init / unattended apt locks to finish
+      ansible.builtin.shell:
+        executable: /bin/sh
+        cmd: |
+          set -eu
+          if command -v cloud-init >/dev/null 2>&1; then
+            cloud-init status --wait >/dev/null 2>&1 || true
+          fi
+          while fuser /var/lib/dpkg/lock-frontend /var/lib/apt/lists/lock >/dev/null 2>&1; do
+            sleep 3
+          done
+      changed_when: false
+
+    - name: Update apt package cache and install acl for unprivileged become_user tasks
+      ansible.builtin.apt:
+        name: acl
+        state: present
+        update_cache: true
+        cache_valid_time: 1800
+
+  roles:
+    - role: postgresql
+    - role: backend
+    - role: frontend
+
+  post_tasks:
+    - name: Flush handlers before running end-to-end smoke tests
+      ansible.builtin.meta: flush_handlers
+
+    - name: Verify API health through Nginx reverse-proxy (/health)
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ http_port }}/health"
+        method: GET
+        return_content: true
+        status_code: 200
+      register: health_check
+      retries: 15
+      delay: 2
+      until:
+        - health_check.status == 200
+        - health_check.json is defined
+        - health_check.json.status == "ok"
+        - health_check.json.database == "ok"
+
+    - name: Verify frontend index page responds (HTTP 200)
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ http_port }}/"
+        method: GET
+        return_content: true
+        status_code: 200
+      register: front_check
+      failed_when: "'Inventaire' not in front_check.content"
+
+    - name: Verify rendered frontend config.js contains expected environment
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ http_port }}/config.js"
+        method: GET
+        return_content: true
+        status_code: 200
+      register: config_check
+      failed_when: "app_env not in config_check.content"
+
+    - name: Smoke test CRUD - create test item via Nginx -> FastAPI -> PostgreSQL
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ http_port }}/api/items"
+        method: POST
+        body_format: json
+        body:
+          name: "smoke-test-ansible"
+          description: "Automated deployment verification"
+          quantity: 1
+          price: 1.0
+        status_code: 201
+        return_content: true
+      register: smoke_created
+
+    - name: Smoke test CRUD - read back created item
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ http_port }}/api/items/{{ smoke_created.json.id }}"
+        method: GET
+        status_code: 200
+        return_content: true
+      register: smoke_read
+      failed_when: "smoke_read.json.name != 'smoke-test-ansible'"
+
+    - name: Smoke test CRUD - delete test item to leave database clean
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ http_port }}/api/items/{{ smoke_created.json.id }}"
+        method: DELETE
+        status_code: 204
+
+    - name: Verify direct API port 8000 when expose_api_port_8000 is enabled
+      ansible.builtin.uri:
+        url: "http://127.0.0.1:{{ api_port }}/health"
+        method: GET
+        status_code: 200
+      when: expose_api_port_8000 | bool
+
+    - name: Print verified deployment endpoints
+      ansible.builtin.debug:
+        msg:
+          - "Deployment verified for app={{ app_name }} (env={{ app_env }})"
+          - "FRONT_URL=http://{{ public_ip }}"
+          - "API_URL={{ 'http://' ~ public_ip ~ ':' ~ api_port if (expose_api_port_8000 | bool) else 'http://' ~ public_ip }}"

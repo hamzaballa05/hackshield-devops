@@ -1,0 +1,86 @@
+---
+- name: Install PostgreSQL server packages
+  ansible.builtin.apt:
+    name:
+      - postgresql
+      - postgresql-contrib
+    state: present
+
+- name: Ensure PostgreSQL service is enabled and running
+  ansible.builtin.systemd:
+    name: postgresql
+    enabled: true
+    state: started
+
+- name: Detect active PostgreSQL configuration file path (Ubuntu 22.04 and 24.04 compatible)
+  become_user: postgres
+  ansible.builtin.command: psql -tAc "SHOW config_file;"
+  register: pg_config_file_cmd
+  changed_when: false
+
+- name: Bind PostgreSQL strictly to localhost (never exposed externally)
+  ansible.builtin.lineinfile:
+    path: "{{ pg_config_file_cmd.stdout | trim }}"
+    regexp: "^#?\\s*listen_addresses\\s*="
+    line: "listen_addresses = 'localhost'"
+  notify: Restart postgresql
+
+- name: Apply PostgreSQL network configuration before creating role and database
+  ansible.builtin.meta: flush_handlers
+
+- name: Ensure application database role exists with configured password
+  become_user: postgres
+  ansible.builtin.shell:
+    executable: /bin/sh
+    cmd: |
+      set -eu
+      psql -v ON_ERROR_STOP=1 -v "db_user=${PG_APP_USER}" -v "db_pass=${PG_APP_PASS}" <<'SQL'
+      SELECT 'CREATE ROLE ' || quote_ident(:'db_user') || ' LOGIN PASSWORD ' || quote_literal(:'db_pass')
+      WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'db_user') \gexec
+      SELECT 'ALTER ROLE ' || quote_ident(:'db_user') || ' WITH LOGIN PASSWORD ' || quote_literal(:'db_pass') \gexec
+      SQL
+  environment:
+    PG_APP_USER: "{{ db_user }}"
+    PG_APP_PASS: "{{ db_password }}"
+  no_log: true
+  changed_when: false
+
+- name: Ensure application database exists and is owned by application role
+  become_user: postgres
+  ansible.builtin.shell:
+    executable: /bin/sh
+    cmd: |
+      set -eu
+      EXISTS=$(psql -tA -v ON_ERROR_STOP=1 -v "db_name=${PG_APP_DB}" <<'SQL'
+      SELECT 1 FROM pg_database WHERE datname = :'db_name';
+      SQL
+      )
+      if [ "$EXISTS" != "1" ]; then
+        psql -v ON_ERROR_STOP=1 -v "db_name=${PG_APP_DB}" -v "db_user=${PG_APP_USER}" <<'SQL'
+      SELECT 'CREATE DATABASE ' || quote_ident(:'db_name') || ' OWNER ' || quote_ident(:'db_user') \gexec
+      SQL
+        echo "CREATED"
+      fi
+  environment:
+    PG_APP_DB: "{{ db_name }}"
+    PG_APP_USER: "{{ db_user }}"
+  register: pg_db_create
+  changed_when: "'CREATED' in pg_db_create.stdout"
+
+- name: Create local PostgreSQL backup directory
+  ansible.builtin.file:
+    path: "{{ db_backup_dir }}"
+    state: directory
+    owner: postgres
+    group: postgres
+    mode: "0750"
+
+- name: Schedule daily local pg_dump backup with retention cleanup
+  ansible.builtin.cron:
+    name: "Daily pg_dump backup for {{ db_name }}"
+    user: postgres
+    minute: "30"
+    hour: "2"
+    job: >-
+      pg_dump {{ db_name }} | gzip > {{ db_backup_dir }}/{{ db_name }}-$(date +\%F).sql.gz
+      && find {{ db_backup_dir }} -type f -name '{{ db_name }}-*.sql.gz' -mtime +{{ db_backup_retention_days }} -delete

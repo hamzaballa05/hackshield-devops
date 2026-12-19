@@ -1,0 +1,26 @@
+[Unit]
+Description=Inventaire FastAPI CRUD Backend ({{ app_name }})
+After=network-online.target postgresql.service
+Wants=network-online.target postgresql.service
+
+[Service]
+Type=simple
+User={{ app_user }}
+Group={{ app_group }}
+WorkingDirectory={{ backend_src_dir }}
+EnvironmentFile={{ backend_env_file }}
+Environment="PYTHONDONTWRITEBYTECODE=1"
+Environment="PYTHONUNBUFFERED=1"
+ExecStart={{ backend_venv_dir }}/bin/uvicorn app.main:app --host {{ '0.0.0.0' if (expose_api_port_8000 | bool) else '127.0.0.1' }} --port {{ api_port }} --workers {{ api_workers }}
+Restart=always
+RestartSec=3
+
+# Least-privilege systemd hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths={{ backend_root }}
+
+[Install]
+WantedBy=multi-user.target
