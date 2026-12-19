@@ -1,0 +1,11 @@
+---
+- name: Validate nginx configuration before reload
+  ansible.builtin.command: nginx -t
+  changed_when: false
+  listen: Validate and reload nginx
+
+- name: Reload nginx
+  ansible.builtin.systemd:
+    name: nginx
+    state: reloaded
+  listen: Validate and reload nginx

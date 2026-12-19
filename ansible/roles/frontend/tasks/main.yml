@@ -1,0 +1,74 @@
+---
+- name: Install Nginx web server
+  ansible.builtin.apt:
+    name: nginx
+    state: present
+
+- name: Ensure frontend web root directory exists
+  ansible.builtin.file:
+    path: "{{ frontend_dir }}"
+    state: directory
+    owner: www-data
+    group: www-data
+    mode: "0755"
+
+- name: Copy static frontend assets (excluding config.js which is templated)
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../frontend/{{ item }}"
+    dest: "{{ frontend_dir }}/{{ item }}"
+    owner: www-data
+    group: www-data
+    mode: "0644"
+  loop:
+    - index.html
+    - app.js
+    - style.css
+
+- name: Render runtime frontend config.js
+  ansible.builtin.template:
+    src: config.js.j2
+    dest: "{{ frontend_dir }}/config.js"
+    owner: www-data
+    group: www-data
+    mode: "0644"
+
+- name: Configure Nginx API rate-limiting zone in http context
+  ansible.builtin.template:
+    src: nginx-ratelimit.conf.j2
+    dest: /etc/nginx/conf.d/inventaire-ratelimit.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Validate and reload nginx
+
+- name: Deploy Nginx virtual host for Inventaire
+  ansible.builtin.template:
+    src: nginx-inventaire.conf.j2
+    dest: /etc/nginx/sites-available/inventaire.conf
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Validate and reload nginx
+
+- name: Enable Inventaire Nginx site
+  ansible.builtin.file:
+    src: /etc/nginx/sites-available/inventaire.conf
+    dest: /etc/nginx/sites-enabled/inventaire.conf
+    state: link
+  notify: Validate and reload nginx
+
+- name: Disable default Nginx site
+  ansible.builtin.file:
+    path: /etc/nginx/sites-enabled/default
+    state: absent
+  notify: Validate and reload nginx
+
+- name: Validate Nginx configuration syntax
+  ansible.builtin.command: nginx -t
+  changed_when: false
+
+- name: Ensure Nginx service is enabled and running
+  ansible.builtin.systemd:
+    name: nginx
+    enabled: true
+    state: started

@@ -1,0 +1,101 @@
+---
+- name: Install Python runtime and virtualenv packages
+  ansible.builtin.apt:
+    name:
+      - python3
+      - python3-venv
+      - python3-pip
+    state: present
+
+- name: Create dedicated non-root application group
+  ansible.builtin.group:
+    name: "{{ app_group }}"
+    system: true
+    state: present
+
+- name: Create dedicated non-root application user
+  ansible.builtin.user:
+    name: "{{ app_user }}"
+    group: "{{ app_group }}"
+    system: true
+    shell: /usr/sbin/nologin
+    create_home: false
+    state: present
+
+- name: Create application and configuration directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: "{{ item.owner }}"
+    group: "{{ item.group }}"
+    mode: "{{ item.mode }}"
+  loop:
+    - { path: "{{ backend_root }}", owner: "{{ app_user }}", group: "{{ app_group }}", mode: "0755" }
+    - { path: "{{ backend_src_dir }}", owner: "{{ app_user }}", group: "{{ app_group }}", mode: "0755" }
+    - { path: "{{ backend_env_dir }}", owner: "root", group: "{{ app_group }}", mode: "0750" }
+
+- name: Copy backend requirements.txt
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../backend/requirements.txt"
+    dest: "{{ backend_src_dir }}/requirements.txt"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    mode: "0644"
+  notify: Restart inventaire-api
+
+- name: Copy backend application source directory
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../backend/app"
+    dest: "{{ backend_src_dir }}/"
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    directory_mode: "0755"
+    mode: "0644"
+  notify: Restart inventaire-api
+
+- name: Create Python virtual environment for backend
+  ansible.builtin.command:
+    cmd: "python3 -m venv {{ backend_venv_dir }}"
+    creates: "{{ backend_venv_dir }}/bin/pip"
+
+- name: Install backend Python dependencies into virtual environment
+  ansible.builtin.pip:
+    requirements: "{{ backend_src_dir }}/requirements.txt"
+    virtualenv: "{{ backend_venv_dir }}"
+    extra_args: "--no-cache-dir"
+    state: present
+  notify: Restart inventaire-api
+
+- name: Ensure virtual environment ownership matches application user
+  ansible.builtin.file:
+    path: "{{ backend_venv_dir }}"
+    state: directory
+    owner: "{{ app_user }}"
+    group: "{{ app_group }}"
+    recurse: true
+
+- name: Render protected backend environment file
+  ansible.builtin.template:
+    src: backend.env.j2
+    dest: "{{ backend_env_file }}"
+    owner: root
+    group: "{{ app_group }}"
+    mode: "0640"
+  no_log: true
+  notify: Restart inventaire-api
+
+- name: Render hardened systemd unit for FastAPI backend
+  ansible.builtin.template:
+    src: inventaire-api.service.j2
+    dest: /etc/systemd/system/inventaire-api.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart inventaire-api
+
+- name: Enable and start inventaire-api systemd service
+  ansible.builtin.systemd:
+    name: inventaire-api
+    daemon_reload: true
+    enabled: true
+    state: started
