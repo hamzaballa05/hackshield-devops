@@ -13,14 +13,15 @@
     state: started
 
 - name: Detect active PostgreSQL configuration file path (Ubuntu 22.04 and 24.04 compatible)
+  become: true
   become_user: postgres
   ansible.builtin.command: psql -tAc "SHOW config_file;"
-  register: pg_config_file_cmd
+  register: postgresql_config_file_cmd
   changed_when: false
 
 - name: Bind PostgreSQL strictly to localhost (never exposed externally)
   ansible.builtin.lineinfile:
-    path: "{{ pg_config_file_cmd.stdout | trim }}"
+    path: "{{ postgresql_config_file_cmd.stdout | trim }}"
     regexp: "^#?\\s*listen_addresses\\s*="
     line: "listen_addresses = 'localhost'"
   notify: Restart postgresql
@@ -29,6 +30,7 @@
   ansible.builtin.meta: flush_handlers
 
 - name: Ensure application database role exists with configured password
+  become: true
   become_user: postgres
   ansible.builtin.shell:
     executable: /bin/sh
@@ -46,6 +48,7 @@
   changed_when: false
 
 - name: Ensure application database exists and is owned by application role
+  become: true
   become_user: postgres
   ansible.builtin.shell:
     executable: /bin/sh
@@ -64,8 +67,8 @@
   environment:
     PG_APP_DB: "{{ db_name }}"
     PG_APP_USER: "{{ db_user }}"
-  register: pg_db_create
-  changed_when: "'CREATED' in pg_db_create.stdout"
+  register: postgresql_db_create
+  changed_when: "'CREATED' in postgresql_db_create.stdout"
 
 - name: Create local PostgreSQL backup directory
   ansible.builtin.file:

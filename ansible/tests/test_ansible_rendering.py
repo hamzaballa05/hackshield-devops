@@ -11,6 +11,14 @@ from pathlib import Path
 import yaml
 from ansible.template import Templar
 
+try:
+    # ansible-core >= 2.19 : le templating ne s'applique qu'aux chaines marquees
+    # "de confiance". Une chaine lue d'un fichier doit etre marquee explicitement.
+    from ansible.template import trust_as_template
+except ImportError:  # ansible-core <= 2.18 : pas de notion de confiance
+    def trust_as_template(value):
+        return value
+
 ANSIBLE_DIR = Path(__file__).resolve().parents[1]
 REPO_ROOT = ANSIBLE_DIR.parent
 
@@ -18,7 +26,7 @@ REPO_ROOT = ANSIBLE_DIR.parent
 def _render_template(rel_path: str, variables: dict) -> str:
     template_text = (ANSIBLE_DIR / rel_path).read_text(encoding="utf-8")
     templar = Templar(loader=None, variables=variables)
-    return templar.template(template_text)
+    return templar.template(trust_as_template(template_text))
 
 
 def _load_defaults() -> dict:
@@ -86,7 +94,10 @@ class TestAnsibleStructureAndTemplates(unittest.TestCase):
         )
         # Resolve nested defaults first
         templar = Templar(loader=None, variables=base)
-        resolved = {k: templar.template(v) for k, v in base.items()}
+        resolved = {
+            k: templar.template(trust_as_template(v) if isinstance(v, str) else v)
+            for k, v in base.items()
+        }
 
         env_out = _render_template("roles/backend/templates/backend.env.j2", resolved)
         self.assertIn(
@@ -119,7 +130,10 @@ class TestAnsibleStructureAndTemplates(unittest.TestCase):
             }
         )
         templar = Templar(loader=None, variables=base)
-        resolved = {k: templar.template(v) for k, v in base.items()}
+        resolved = {
+            k: templar.template(trust_as_template(v) if isinstance(v, str) else v)
+            for k, v in base.items()
+        }
 
         svc_out = _render_template("roles/backend/templates/inventaire-api.service.j2", resolved)
         self.assertIn("--host 0.0.0.0 --port 8000 --workers 2", svc_out)

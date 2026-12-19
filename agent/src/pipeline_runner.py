@@ -1,0 +1,109 @@
+import os
+import time
+from typing import Protocol
+
+from .ado_client import AzureDevOpsClient
+from .config import AgentSettings
+from .models import DeployOutput
+
+
+class PipelineExecutionError(RuntimeError):
+    def __init__(self, message: str, run_id: int | None = None, run_url: str | None = None) -> None:
+        super().__init__(message)
+        self.run_id = run_id
+        self.run_url = run_url
+
+
+class PipelineRunner(Protocol):
+    @property
+    def requires_live_healthcheck(self) -> bool: ...
+
+    def run_deploy(self, app_name: str, region: str, team: str) -> DeployOutput: ...
+
+    def run_destroy(self, app_name: str, region: str, team: str) -> None: ...
+
+
+class MockPipelineRunner:
+    def __init__(self, mock_public_ip: str | None = None) -> None:
+        self._mock_ip = (mock_public_ip or os.getenv("MOCK_PUBLIC_IP", "")).strip()
+        self._counter = 1000
+
+    @property
+    def requires_live_healthcheck(self) -> bool:
+        return bool(self._mock_ip)
+
+    def run_deploy(self, app_name: str, region: str, team: str) -> DeployOutput:
+        self._counter += 1
+        host = self._mock_ip if self._mock_ip else f"mock-{app_name}.local"
+        base_url = f"http://{host}"
+        return DeployOutput(
+            status="success",
+            app_name=app_name,
+            public_ip=self._mock_ip or "127.0.0.1",
+            front_url=base_url,
+            api_url=base_url,
+            run_id=self._counter,
+            run_url=f"https://dev.azure.com/mock/run/{self._counter}",
+            duration_sec=2,
+        )
+
+    def run_destroy(self, app_name: str, region: str, team: str) -> None:
+        self._counter += 1
+
+
+class AzurePipelineRunner:
+    def __init__(
+        self,
+        settings: AgentSettings,
+        ado_client: AzureDevOpsClient,
+        sleep_fn=time.sleep,
+    ) -> None:
+        self._settings = settings
+        self._ado = ado_client
+        self._sleep = sleep_fn
+
+    @property
+    def requires_live_healthcheck(self) -> bool:
+        return True
+
+    def run_deploy(self, app_name: str, region: str, team: str) -> DeployOutput:
+        t0 = time.monotonic()
+        run_id, run_url = self._trigger_and_wait(app_name, region, team, action="deploy")
+        output = self._ado.fetch_deploy_output(run_id=run_id, app_name=app_name)
+        output.run_id = run_id
+        output.run_url = run_url
+        output.duration_sec = int(time.monotonic() - t0)
+        return output
+
+    def run_destroy(self, app_name: str, region: str, team: str) -> None:
+        self._trigger_and_wait(app_name, region, team, action="destroy")
+
+    def _trigger_and_wait(
+        self, app_name: str, region: str, team: str, action: str
+    ) -> tuple[int, str | None]:
+        triggered = self._ado.trigger_pipeline(
+            app_name=app_name, region=region, team=team, action=action
+        )
+        run_id = int(triggered["id"])
+        run_url = ((triggered.get("_links") or {}).get("web") or {}).get("href")
+
+        deadline = time.monotonic() + self._settings.pipeline_timeout_sec
+        while time.monotonic() < deadline:
+            status_data = self._ado.get_pipeline_run(run_id)
+            state = str(status_data.get("state") or "").lower()
+            if state == "completed":
+                result = str(status_data.get("result") or "").lower()
+                if result == "succeeded":
+                    return run_id, run_url
+                raise PipelineExecutionError(
+                    f"Pipeline run #{run_id} echoue (result={result or 'unknown'}).",
+                    run_id=run_id,
+                    run_url=run_url,
+                )
+            self._sleep(self._settings.pipeline_poll_sec)
+
+        raise PipelineExecutionError(
+            f"Timeout depasse ({self._settings.pipeline_timeout_sec}s) en attendant le pipeline #{run_id}.",
+            run_id=run_id,
+            run_url=run_url,
+        )

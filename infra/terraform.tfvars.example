@@ -1,0 +1,9 @@
+# Copie ce fichier en terraform.tfvars (ou passe les valeurs en -var).
+# NE PAS commiter de secrets. Les ARM_* passent par l'environnement, pas ici.
+
+app_name       = "inventaire-demo"
+team           = "equipe-hssasbi"
+admin_username = "azureuser"
+
+# Colle ici le contenu de ta clé PUBLIQUE SSH (ex. ~/.ssh/inventaire.pub)
+ssh_public_key = "ssh-ed25519 AAAA... ton_commentaire"

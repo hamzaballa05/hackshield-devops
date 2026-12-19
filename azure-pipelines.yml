@@ -1,0 +1,183 @@
+parameters:
+  - name: app_name
+    type: string
+  - name: region
+    type: string
+    default: germanywestcentral
+  - name: team
+    type: string
+    default: equipe-hssasbi
+  - name: action
+    type: string
+    default: deploy
+    values:
+      - deploy
+      - destroy
+
+trigger: none
+pr: none
+
+pool: pool-equipe-hssasbi
+
+variables:
+  # Pipeline definition variables (never stored in Git):
+  # ARM_CLIENT_ID, ARM_CLIENT_SECRET (secret), ARM_TENANT_ID, ARM_SUBSCRIPTION_ID,
+  # TF_STATE_RG, TF_STATE_SA, TF_STATE_CONTAINER, KEY_VAULT_NAME
+  - name: tfstateKey
+    value: apps/${{ parameters.app_name }}.tfstate
+  - name: keyDir
+    value: $(Agent.TempDirectory)/ssh-inventaire
+
+steps:
+  - checkout: self
+
+  - bash: |
+      set -euo pipefail
+      REGION="${{ parameters.region }}"
+      APP_NAME="${{ parameters.app_name }}"
+      TEAM="${{ parameters.team }}"
+
+      if [ "$REGION" != "germanywestcentral" ]; then
+        echo "##vso[task.logissue type=error]Region '$REGION' refused. Only 'germanywestcentral' is allowed."
+        exit 1
+      fi
+      if ! [[ "$APP_NAME" =~ ^[a-z][a-z0-9-]{2,23}$ ]]; then
+        echo "##vso[task.logissue type=error]Invalid app_name '$APP_NAME' (expected ^[a-z][a-z0-9-]{2,23}$)."
+        exit 1
+      fi
+      if ! [[ "$TEAM" =~ ^[a-z0-9][a-z0-9_-]{1,39}$ ]]; then
+        echo "##vso[task.logissue type=error]Invalid team '$TEAM'."
+        exit 1
+      fi
+      echo "Validated parameters: app=$APP_NAME region=$REGION team=$TEAM action=${{ parameters.action }}"
+    displayName: "0 - Validate parameters and region policy"
+
+  - bash: |
+      set -euo pipefail
+      az login --service-principal -u "$ARM_CLIENT_ID" -p "$ARM_CLIENT_SECRET" \
+        --tenant "$ARM_TENANT_ID" --only-show-errors >/dev/null
+      az account set --subscription "$ARM_SUBSCRIPTION_ID"
+      echo "Authenticated to Azure subscription $ARM_SUBSCRIPTION_ID"
+    displayName: "1 - Azure CLI login (Service Principal)"
+    env:
+      ARM_CLIENT_ID: $(ARM_CLIENT_ID)
+      ARM_CLIENT_SECRET: $(ARM_CLIENT_SECRET)
+      ARM_TENANT_ID: $(ARM_TENANT_ID)
+      ARM_SUBSCRIPTION_ID: $(ARM_SUBSCRIPTION_ID)
+
+  - bash: |
+      set -euo pipefail
+      mkdir -p "$(keyDir)" && chmod 700 "$(keyDir)"
+      az keyvault secret show --vault-name "$(KEY_VAULT_NAME)" --name ssh-private-key \
+        --query value -o tsv > "$(keyDir)/id_inventaire"
+      sed -i 's/\r$//' "$(keyDir)/id_inventaire"
+      if [ -n "$(tail -c1 "$(keyDir)/id_inventaire")" ]; then
+        printf '\n' >> "$(keyDir)/id_inventaire"
+      fi
+      chmod 600 "$(keyDir)/id_inventaire"
+      ssh-keygen -y -f "$(keyDir)/id_inventaire" > "$(keyDir)/id_inventaire.pub"
+
+      if [ "${{ parameters.action }}" = "deploy" ]; then
+        DB_PWD=$(az keyvault secret show --vault-name "$(KEY_VAULT_NAME)" --name db-password --query value -o tsv)
+        echo "##vso[task.setvariable variable=DB_PWD;issecret=true]$DB_PWD"
+      fi
+      echo "Key Vault secrets loaded."
+    displayName: "2 - Load secrets from Key Vault"
+
+  - bash: |
+      set -euo pipefail
+      cd infra
+      terraform init -input=false -reconfigure \
+        -backend-config="resource_group_name=$(TF_STATE_RG)" \
+        -backend-config="storage_account_name=$(TF_STATE_SA)" \
+        -backend-config="container_name=$(TF_STATE_CONTAINER)" \
+        -backend-config="key=$(tfstateKey)"
+      terraform validate
+    displayName: "3 - Terraform init and validate"
+    env:
+      ARM_CLIENT_ID: $(ARM_CLIENT_ID)
+      ARM_CLIENT_SECRET: $(ARM_CLIENT_SECRET)
+      ARM_TENANT_ID: $(ARM_TENANT_ID)
+      ARM_SUBSCRIPTION_ID: $(ARM_SUBSCRIPTION_ID)
+
+  - ${{ if eq(parameters.action, 'deploy') }}:
+      - bash: |
+          set -euo pipefail
+          cd infra
+          terraform apply -input=false -auto-approve \
+            -var "app_name=${{ parameters.app_name }}" \
+            -var "team=${{ parameters.team }}" \
+            -var "ssh_public_key=$(cat $(keyDir)/id_inventaire.pub)"
+
+          PUBLIC_IP=$(terraform output -raw public_ip)
+          FRONT_URL=$(terraform output -raw front_url | sed 's:/*$::')
+          API_URL=$(terraform output -raw api_url | sed 's:/*$::')
+          echo "##vso[task.setvariable variable=PUBLIC_IP]$PUBLIC_IP"
+          echo "##vso[task.setvariable variable=FRONT_URL]$FRONT_URL"
+          echo "##vso[task.setvariable variable=API_URL]$API_URL"
+          echo "Provisioned VM public_ip=$PUBLIC_IP"
+        displayName: "4a - Terraform apply"
+        env:
+          ARM_CLIENT_ID: $(ARM_CLIENT_ID)
+          ARM_CLIENT_SECRET: $(ARM_CLIENT_SECRET)
+          ARM_TENANT_ID: $(ARM_TENANT_ID)
+          ARM_SUBSCRIPTION_ID: $(ARM_SUBSCRIPTION_ID)
+
+      - bash: |
+          set -euo pipefail
+          # Run from repo root so roles resolve ../backend and ../frontend
+          ANSIBLE_HOST_KEY_CHECKING=False ANSIBLE_PIPELINING=True ansible-playbook \
+            -i "$(PUBLIC_IP)," \
+            -u azureuser \
+            --private-key "$(keyDir)/id_inventaire" \
+            ansible/site.yml \
+            -e "app_name=${{ parameters.app_name }}" \
+            -e "public_ip=$(PUBLIC_IP)" \
+            -e "db_password=$DB_PWD" \
+            -e "expose_api_port_8000=false"
+        displayName: "4a - Ansible deploy and CRUD smoke tests"
+        env:
+          DB_PWD: $(DB_PWD)
+
+      - bash: |
+          set -euo pipefail
+          OUT="$(Build.ArtifactStagingDirectory)/deploy-output"
+          mkdir -p "$OUT"
+          cat > "$OUT/deploy-output.json" <<EOF
+          {
+            "status": "success",
+            "app_name": "${{ parameters.app_name }}",
+            "public_ip": "$(PUBLIC_IP)",
+            "front_url": "$(FRONT_URL)",
+            "api_url": "$(API_URL)"
+          }
+          EOF
+          cat "$OUT/deploy-output.json"
+          echo "FRONT_URL=$(FRONT_URL)"
+          echo "API_URL=$(API_URL)"
+        displayName: "4a - Write deploy-output.json"
+
+      - publish: $(Build.ArtifactStagingDirectory)/deploy-output
+        artifact: deploy-output
+        displayName: "4a - Publish deploy-output artifact"
+
+  - ${{ if eq(parameters.action, 'destroy') }}:
+      - bash: |
+          set -euo pipefail
+          cd infra
+          terraform destroy -input=false -auto-approve \
+            -var "app_name=${{ parameters.app_name }}" \
+            -var "team=${{ parameters.team }}" \
+            -var "ssh_public_key=$(cat $(keyDir)/id_inventaire.pub)"
+          echo "Destroyed resources for app=${{ parameters.app_name }}"
+        displayName: "4b - Terraform destroy"
+        env:
+          ARM_CLIENT_ID: $(ARM_CLIENT_ID)
+          ARM_CLIENT_SECRET: $(ARM_CLIENT_SECRET)
+          ARM_TENANT_ID: $(ARM_TENANT_ID)
+          ARM_SUBSCRIPTION_ID: $(ARM_SUBSCRIPTION_ID)
+
+  - bash: |
+      rm -rf "$(keyDir)"
+    displayName: "5 - Cleanup temporary SSH keys"
+    condition: always()
