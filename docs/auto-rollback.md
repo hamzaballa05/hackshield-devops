@@ -18,7 +18,7 @@ Targeted auto-rollback solves this automatically:
 A naive `condition: failed()` rollback step is dangerous: if Step 0a (`ci/security_gate.sh`) or Step 3b (`conftest` OPA check) fails on an already-running application, a blind rollback would destroy a healthy live VM.
 
 To prevent this:
-1. Step `3b/4a` sets `TF_APPLIED=true` (`##vso[task.setvariable variable=TF_APPLIED]true`) immediately after `terraform apply -input=false tfplan` succeeds.
+1. Step `3b/4a` sets `TF_APPLIED=true` (`##vso[task.setvariable variable=TF_APPLIED]true`) immediately after `terraform apply -input=false tfplan` succeeds. If `apply` itself fails part-way (for example a transient network reset while creating the NIC), the step also sets `TF_APPLIED=true`, but only when `terraform state list` shows resources already recorded for this app, so the rollback removes the partial stack instead of leaving orphans. A failure before anything is created (empty state) never arms the rollback.
 2. The rollback step runs strictly under:
    ```yaml
    condition: and(failed(), eq(variables['TF_APPLIED'], 'true'), eq('${{ parameters.action }}', 'deploy'))

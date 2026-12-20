@@ -198,7 +198,17 @@ steps:
           rm -f tfplan.json
 
           # Apply ONLY the exact plan that passed the policies.
-          terraform apply -input=false tfplan
+          # If apply fails part-way (for example a transient network reset), some
+          # resources may already exist in this app's state: flag them so the targeted
+          # auto-rollback cleans them up instead of leaving orphans in the resource group.
+          if ! terraform apply -input=false tfplan; then
+            rm -f tfplan
+            if terraform state list 2>/dev/null | grep -q .; then
+              echo "Partial apply detected: resources recorded in the state, auto-rollback will clean them."
+              echo "##vso[task.setvariable variable=TF_APPLIED]true"
+            fi
+            exit 1
+          fi
           rm -f tfplan
           echo "##vso[task.setvariable variable=TF_APPLIED]true"
 
