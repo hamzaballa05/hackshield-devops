@@ -22,6 +22,7 @@ _TERMINAL_SAME_HASH_STATES = {
     "rejected",
     "destroyed",
     "failed",
+    "rolled_back",
     "circuit_open",
     "synced_from_board",
 }
@@ -263,22 +264,31 @@ class TicketOrchestrator:
         self, work_item_id: int, current_hash: str, app_name: str, exc: PipelineExecutionError
     ) -> None:
         link_part = f" (logs: {exc.run_url})" if exc.run_url else ""
-        self._post_bot_comment(
-            work_item_id,
-            f"{BOT_MARKER} Echec d'execution du pipeline pour '{app_name}' : {exc}{link_part}",
-        )
+        if exc.rolled_back:
+            comment = (
+                f"{BOT_MARKER} Deploiement echoue pour '{app_name}' - auto-rollback effectue "
+                f"(ressources Azure detruites, 2 vCPU liberes). Detail : {exc}{link_part}"
+            )
+            status = "rolled_back"
+            audit_event = "pipeline_rolled_back"
+        else:
+            comment = f"{BOT_MARKER} Echec d'execution du pipeline pour '{app_name}' : {exc}{link_part}"
+            status = "failed"
+            audit_event = "pipeline_failed"
+        self._post_bot_comment(work_item_id, comment)
         self._db.upsert_ticket(
             work_item_id,
             current_hash,
-            status="failed",
+            status=status,
             app_name=app_name,
             pipeline_run_id=exc.run_id,
         )
         self._audit.log(
-            "pipeline_failed",
+            audit_event,
             work_item_id=work_item_id,
             app_name=app_name,
             run_id=exc.run_id,
+            rolled_back=exc.rolled_back,
             error=str(exc),
         )
 
