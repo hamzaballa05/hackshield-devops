@@ -1,5 +1,5 @@
 import sqlite3
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +46,9 @@ class StateDB:
                     public_ip    TEXT,
                     front_url    TEXT,
                     api_url      TEXT,
+                    environment  TEXT NOT NULL DEFAULT 'prod',
+                    ttl_hours    INTEGER,
+                    expires_at   TEXT,
                     status       TEXT NOT NULL,
                     deployed_at  TEXT NOT NULL,
                     destroyed_at TEXT
@@ -62,6 +65,21 @@ class StateDB:
                 VALUES (1, 0, 0, 0);
                 """
             )
+            self._ensure_deployment_columns()
+
+    def _ensure_deployment_columns(self) -> None:
+        existing_cols = {
+            row["name"]
+            for row in self._conn.execute("PRAGMA table_info(deployments)").fetchall()
+        }
+        migrations = (
+            ("environment", "ALTER TABLE deployments ADD COLUMN environment TEXT NOT NULL DEFAULT 'prod'"),
+            ("ttl_hours", "ALTER TABLE deployments ADD COLUMN ttl_hours INTEGER"),
+            ("expires_at", "ALTER TABLE deployments ADD COLUMN expires_at TEXT"),
+        )
+        for col_name, ddl in migrations:
+            if col_name not in existing_cols:
+                self._conn.execute(ddl)
 
     def get_ticket(self, work_item_id: int) -> dict[str, Any] | None:
         row = self._conn.execute(
@@ -196,26 +214,70 @@ class StateDB:
             return dep
         return None
 
+    def get_active_deployment(self, app_name: str) -> dict[str, Any] | None:
+        row = self._conn.execute(
+            "SELECT * FROM deployments WHERE app_name = ? AND status = 'active'",
+            (app_name,),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def list_expired_deployments(self, now_iso: str | None = None) -> list[dict[str, Any]]:
+        cutoff = now_iso or _utc_now()
+        rows = self._conn.execute(
+            """
+            SELECT * FROM deployments
+            WHERE status = 'active' AND expires_at IS NOT NULL AND expires_at <= ?
+            ORDER BY expires_at ASC
+            """,
+            (cutoff,),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
     def mark_deployed(
-        self, app_name: str, work_item_id: int, public_ip: str, front_url: str, api_url: str
+        self,
+        app_name: str,
+        work_item_id: int,
+        public_ip: str,
+        front_url: str,
+        api_url: str,
+        environment: str = "prod",
+        ttl_hours: int | None = None,
     ) -> None:
-        now = _utc_now()
+        now_dt = datetime.now(timezone.utc)
+        now = now_dt.isoformat()
+        expires_at = (
+            (now_dt + timedelta(hours=ttl_hours)).isoformat() if ttl_hours is not None else None
+        )
         with self._conn:
             self._conn.execute(
                 """
                 INSERT INTO deployments (
-                    app_name, work_item_id, public_ip, front_url, api_url, status, deployed_at, destroyed_at
-                ) VALUES (?, ?, ?, ?, ?, 'active', ?, NULL)
+                    app_name, work_item_id, public_ip, front_url, api_url,
+                    environment, ttl_hours, expires_at, status, deployed_at, destroyed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, NULL)
                 ON CONFLICT(app_name) DO UPDATE SET
                     work_item_id = excluded.work_item_id,
                     public_ip = excluded.public_ip,
                     front_url = excluded.front_url,
                     api_url = excluded.api_url,
+                    environment = excluded.environment,
+                    ttl_hours = excluded.ttl_hours,
+                    expires_at = excluded.expires_at,
                     status = 'active',
                     deployed_at = excluded.deployed_at,
                     destroyed_at = NULL
                 """,
-                (app_name, work_item_id, public_ip, front_url, api_url, now),
+                (
+                    app_name,
+                    work_item_id,
+                    public_ip,
+                    front_url,
+                    api_url,
+                    environment,
+                    ttl_hours,
+                    expires_at,
+                    now,
+                ),
             )
 
     def mark_destroyed(self, app_name: str) -> None:

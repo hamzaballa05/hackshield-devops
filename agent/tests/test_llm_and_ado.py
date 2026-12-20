@@ -178,8 +178,10 @@ def test_ado_trigger_pipeline_never_sends_fault_injection():
     run = ado.trigger_pipeline(app_name="inv-safe", region="germanywestcentral", team="equipe-hssasbi")
     assert run["id"] == 401
     params = sent_payloads[0]["templateParameters"]
-    assert set(params.keys()) == {"app_name", "region", "team", "action"}
+    assert set(params.keys()) == {"app_name", "region", "team", "action", "environment"}
+    assert params["environment"] == "prod"
     assert "fault_injection" not in params
+    assert "expose_api_port_8000" not in params
 
 
 def test_ado_and_runner_handle_rolled_back_artifact_without_urls():

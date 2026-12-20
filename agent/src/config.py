@@ -50,6 +50,7 @@ class AgentSettings(BaseModel):
 
     max_active_vms: int = Field(default=2, ge=1)
     auto_evict_oldest: bool = Field(default=False)
+    auto_evict_override_blocked: bool = Field(default=False)
     max_llm_calls_per_ticket: int = Field(default=5, ge=1)
     update_ticket_state: bool = Field(default=True)
 
@@ -79,6 +80,10 @@ class AgentSettings(BaseModel):
             "https://ai-hackshield-shared.services.ai.azure.com/openai/v1/chat/completions",
         )
         raw_auth_mode = os.getenv("ADO_AUTH_MODE", "pat").strip().lower()
+        requested_auto_evict = _parse_bool(os.getenv("AUTO_EVICT_OLDEST"), False)
+        allow_unsafe_evict = _parse_bool(os.getenv("ALLOW_UNSAFE_AUTO_EVICT"), False)
+        effective_auto_evict = requested_auto_evict and allow_unsafe_evict
+        evict_blocked = requested_auto_evict and not allow_unsafe_evict
         return cls(
             ado_org_url=os.getenv("ADO_ORG_URL", "https://dev.azure.com/Hackshield-DevOps").rstrip("/"),
             ado_project=os.getenv("ADO_PROJECT", "equipe-hssasbi").strip(),
@@ -102,7 +107,8 @@ class AgentSettings(BaseModel):
             max_pipeline_retries=int(os.getenv("MAX_PIPELINE_RETRIES", "1")),
             pipeline_retry_delay_sec=int(os.getenv("PIPELINE_RETRY_DELAY_SEC", "2")),
             max_active_vms=int(os.getenv("MAX_ACTIVE_VMS", "2")),
-            auto_evict_oldest=_parse_bool(os.getenv("AUTO_EVICT_OLDEST"), False),
+            auto_evict_oldest=effective_auto_evict,
+            auto_evict_override_blocked=evict_blocked,
             max_llm_calls_per_ticket=int(os.getenv("MAX_LLM_CALLS_PER_TICKET", "5")),
             update_ticket_state=_parse_bool(os.getenv("UPDATE_TICKET_STATE"), True),
             state_db_path=Path(os.getenv("STATE_DB_PATH", "agent/data/agent_state.db")),

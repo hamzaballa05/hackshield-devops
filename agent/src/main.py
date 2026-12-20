@@ -1,13 +1,31 @@
 import argparse
+import inspect
 import json
 import logging
 import sys
 import time
 
 from .ado_client import AzureDevOpsClient
-from .audit import AuditLogger, estimate_azure_app_cost, estimate_llm_cost_usd
+from .audit import (
+    AZURE_HOURLY_EUR_PER_APP,
+    AuditLogger,
+    estimate_azure_app_cost,
+    estimate_llm_cost_usd,
+    verify_integrity,
+)
+from .chatops import (
+    ChatOpsCommand,
+    format_help_comment,
+    format_status_comment,
+    parse_chatops_command,
+)
 from .config import AgentSettings
-from .guardrails import evaluate_extraction, format_rejection_comment
+from .guardrails import (
+    _SHELL_HAZARD_RE,
+    evaluate_extraction,
+    format_rejection_comment,
+    slugify_app_name,
+)
 from .healthcheck import verify_deployed_endpoints
 from .llm_client import DeepSeekClient
 from .models import BOT_MARKER, DeployOutput
@@ -32,6 +50,7 @@ _TERMINAL_SAME_HASH_STATES = {
     "rolled_back",
     "circuit_open",
     "synced_from_board",
+    "chatops_replied",
 }
 
 
@@ -68,6 +87,10 @@ def _run_startup_security_checks(settings: AgentSettings, audit: AuditLogger) ->
             status, msg = expiry_alert
             log.warning("PAT governance alert (%s): %s", status, msg)
             audit.log("security_pat_expiry_alert", severity=status, detail=msg)
+    if settings.auto_evict_override_blocked:
+        msg = "AUTO_EVICT_OLDEST=true ignored: auto-eviction is locked to false by default."
+        log.warning("Security governance: %s", msg)
+        audit.log("security_auto_evict_locked", detail=msg)
 
 
 class TicketOrchestrator:
@@ -93,6 +116,7 @@ class TicketOrchestrator:
         self._secrets = collect_secret_values(settings)
 
     def poll_once(self) -> int:
+        self._sweep_expired_deployments()
         work_item_ids = self._ado.list_candidate_work_item_ids()
         processed = 0
         for wid in work_item_ids:
@@ -107,6 +131,44 @@ class TicketOrchestrator:
                     error=redact_text(str(exc), self._secrets),
                 )
         return processed
+
+    def _sweep_expired_deployments(self, now_iso: str | None = None) -> int:
+        expired = self._db.list_expired_deployments(now_iso=now_iso)
+        swept = 0
+        for dep in expired:
+            app_name = str(dep["app_name"])
+            wid = int(dep["work_item_id"])
+            try:
+                self._runner.run_destroy(
+                    app_name=app_name,
+                    region=self._settings.allowed_region,
+                    team=self._settings.ado_project,
+                )
+                self._db.mark_destroyed(app_name)
+                self._post_bot_comment(
+                    wid,
+                    (
+                        f"{BOT_MARKER} TTL FinOps expire pour '{app_name}' ({dep.get('ttl_hours')}h). "
+                        "Ressources Azure detruites automatiquement (2 vCPU liberes)."
+                    ),
+                )
+                self._audit.log(
+                    "ttl_auto_destroyed",
+                    work_item_id=wid,
+                    app_name=app_name,
+                    ttl_hours=dep.get("ttl_hours"),
+                )
+                swept += 1
+            except Exception as exc:
+                safe_error = redact_text(str(exc), self._secrets)
+                log.warning("TTL auto-destroy failed for '%s': %s", app_name, safe_error)
+                self._audit.log(
+                    "ttl_destroy_failed",
+                    work_item_id=wid,
+                    app_name=app_name,
+                    error=safe_error,
+                )
+        return swept
 
     def process_work_item(self, work_item_id: int) -> bool:
         bot_ids = self._db.get_bot_comment_ids(work_item_id)
@@ -132,6 +194,10 @@ class TicketOrchestrator:
             return False
 
         self._db.record_ticket_check(cache_hit=False)
+
+        chatops_cmd = parse_chatops_command(snapshot)
+        if chatops_cmd is not None:
+            return self._handle_chatops(work_item_id, current_hash, existing, chatops_cmd)
 
         prior_llm_calls = int(existing["llm_calls"]) if existing else 0
         if prior_llm_calls >= self._settings.max_llm_calls_per_ticket:
@@ -196,6 +262,153 @@ class TicketOrchestrator:
             app_name=decision.app_name,
             region=decision.region,
             team=decision.team,
+            environment=decision.environment,
+            ttl_hours=decision.ttl_hours,
+        )
+
+    def _handle_chatops(
+        self,
+        work_item_id: int,
+        current_hash: str,
+        existing: dict | None,
+        cmd: ChatOpsCommand,
+    ) -> bool:
+        preserved_status = (
+            str(existing["status"])
+            if existing and existing.get("status") in _TERMINAL_SAME_HASH_STATES
+            else "chatops_replied"
+        )
+
+        if cmd.command == "help":
+            self._post_bot_comment(work_item_id, format_help_comment(self._settings.allowed_region))
+            self._db.upsert_ticket(work_item_id, current_hash, status=preserved_status)
+            self._audit.log("chatops_executed", work_item_id=work_item_id, command="help", llm_tokens=0)
+            return True
+
+        if cmd.command == "status":
+            finops = self._db.get_finops_summary()
+            active = self._db.list_active_deployments()
+            llm_usd = estimate_llm_cost_usd(
+                int(finops["prompt_tokens"]), int(finops["completion_tokens"])
+            )
+            integrity = verify_integrity(self._audit.log_path)
+            msg = format_status_comment(
+                finops=finops,
+                active_deployments=active,
+                max_active_vms=self._settings.max_active_vms,
+                hourly_eur_per_app=AZURE_HOURLY_EUR_PER_APP,
+                llm_cost_usd=llm_usd,
+                audit_integrity=integrity,
+            )
+            self._post_bot_comment(work_item_id, msg)
+            self._db.upsert_ticket(work_item_id, current_hash, status=preserved_status)
+            self._audit.log("chatops_executed", work_item_id=work_item_id, command="status", llm_tokens=0)
+            return True
+
+        if cmd.command == "health":
+            raw_target = cmd.arg or (str(existing["app_name"]) if existing and existing.get("app_name") else None)
+            if raw_target and _SHELL_HAZARD_RE.search(raw_target):
+                self._post_bot_comment(
+                    work_item_id,
+                    format_rejection_comment("Caracteres non autorises detectes dans la commande /health."),
+                )
+                self._db.upsert_ticket(work_item_id, current_hash, status=preserved_status)
+                self._audit.log("chatops_rejected", work_item_id=work_item_id, command="health", llm_tokens=0)
+                return True
+
+            app_slug = slugify_app_name(raw_target) if raw_target else None
+            if not app_slug:
+                self._post_bot_comment(
+                    work_item_id,
+                    f"{BOT_MARKER} Usage : /health <nom_app> (aucune application active associee a ce ticket).",
+                )
+                self._db.upsert_ticket(work_item_id, current_hash, status=preserved_status)
+                self._audit.log("chatops_executed", work_item_id=work_item_id, command="health", llm_tokens=0)
+                return True
+
+            dep = self._db.get_active_deployment(app_slug)
+            if not dep:
+                self._post_bot_comment(
+                    work_item_id,
+                    f"{BOT_MARKER} Aucune application active nommee '{app_slug}' trouvee dans l'etat local.",
+                )
+                self._db.upsert_ticket(work_item_id, current_hash, status=preserved_status)
+                self._audit.log(
+                    "chatops_executed",
+                    work_item_id=work_item_id,
+                    command="health",
+                    app_name=app_slug,
+                    found=False,
+                    llm_tokens=0,
+                )
+                return True
+
+            ok, detail = self._healthcheck(
+                str(dep["front_url"]),
+                str(dep["api_url"]),
+                retries=1,
+                delay_sec=1,
+            )
+            state_label = "OK" if ok else "KO"
+            self._post_bot_comment(
+                work_item_id,
+                f"{BOT_MARKER} Healthcheck '{app_slug}' ({dep.get('environment') or 'prod'}) : {state_label} - {detail}",
+            )
+            self._db.upsert_ticket(work_item_id, current_hash, status=preserved_status)
+            self._audit.log(
+                "chatops_executed",
+                work_item_id=work_item_id,
+                command="health",
+                app_name=app_slug,
+                healthy=ok,
+                llm_tokens=0,
+            )
+            return True
+
+        # /destroy <app> parsed deterministically before DeepSeek (0 LLM tokens)
+        if not cmd.arg:
+            self._post_bot_comment(
+                work_item_id,
+                f"{BOT_MARKER} Usage : /destroy <nom_app> (precisez le nom de l'application a supprimer).",
+            )
+            self._db.upsert_ticket(work_item_id, current_hash, status="waiting_info")
+            self._audit.log("chatops_executed", work_item_id=work_item_id, command="destroy", llm_tokens=0)
+            return True
+
+        if _SHELL_HAZARD_RE.search(cmd.arg):
+            self._post_bot_comment(
+                work_item_id,
+                format_rejection_comment("Caracteres non autorises detectes dans la commande /destroy."),
+            )
+            self._db.upsert_ticket(work_item_id, current_hash, status="rejected")
+            self._audit.log("chatops_rejected", work_item_id=work_item_id, command="destroy", llm_tokens=0)
+            return True
+
+        app_slug = slugify_app_name(cmd.arg)
+        if not app_slug:
+            self._post_bot_comment(
+                work_item_id,
+                format_rejection_comment(
+                    "Nom d'application invalide pour la suppression (3 a 24 caracteres alphanumeriques)."
+                ),
+            )
+            self._db.upsert_ticket(work_item_id, current_hash, status="rejected")
+            self._audit.log("chatops_rejected", work_item_id=work_item_id, command="destroy", llm_tokens=0)
+            return True
+
+        self._audit.log(
+            "chatops_executed",
+            work_item_id=work_item_id,
+            command="destroy",
+            app_name=app_slug,
+            llm_tokens=0,
+        )
+        return self._handle_destroy(
+            work_item_id,
+            current_hash,
+            app_slug,
+            self._settings.allowed_region,
+            self._settings.ado_project,
         )
 
     def _handle_destroy(
@@ -216,6 +429,16 @@ class TicketOrchestrator:
         self._audit.log("app_destroyed", work_item_id=work_item_id, app_name=app_name)
         return True
 
+    def _call_runner_deploy(
+        self, app_name: str, region: str, team: str, environment: str = "prod"
+    ) -> DeployOutput:
+        sig = inspect.signature(self._runner.run_deploy)
+        if "environment" in sig.parameters:
+            return self._runner.run_deploy(
+                app_name=app_name, region=region, team=team, environment=environment
+            )
+        return self._runner.run_deploy(app_name=app_name, region=region, team=team)
+
     def _handle_deploy(
         self,
         work_item_id: int,
@@ -224,6 +447,8 @@ class TicketOrchestrator:
         app_name: str,
         region: str,
         team: str,
+        environment: str = "prod",
+        ttl_hours: int | None = None,
     ) -> bool:
         if not self._ensure_quota_available(work_item_id, current_hash, app_name, region, team):
             return True
@@ -231,11 +456,12 @@ class TicketOrchestrator:
         if self._settings.update_ticket_state:
             self._ado.transition_state(work_item_id, work_item_type, target_phase="active")
 
+        ttl_note = f", ttl={ttl_hours}h" if ttl_hours is not None else ""
         self._post_bot_comment(
             work_item_id,
             (
-                f"{BOT_MARKER} Parametres valides (app={app_name}, region={region}, equipe={team}). "
-                "Lancement du pipeline Terraform + Ansible..."
+                f"{BOT_MARKER} Parametres valides (app={app_name}, region={region}, equipe={team}, "
+                f"env={environment}{ttl_note}). Lancement du pipeline Terraform + Ansible..."
             ),
         )
         self._db.upsert_ticket(work_item_id, current_hash, status="deploying", app_name=app_name)
@@ -244,7 +470,9 @@ class TicketOrchestrator:
         output: DeployOutput | None = None
         for attempt in range(max_retries + 1):
             try:
-                output = self._runner.run_deploy(app_name=app_name, region=region, team=team)
+                output = self._call_runner_deploy(
+                    app_name=app_name, region=region, team=team, environment=environment
+                )
                 break
             except PipelineExecutionError as exc:
                 safe_error = redact_text(str(exc), self._secrets)
@@ -300,7 +528,15 @@ class TicketOrchestrator:
                 self._audit.log("healthcheck_failed", work_item_id=work_item_id, detail=safe_detail)
                 return True
 
-        self._publish_success(work_item_id, work_item_type, current_hash, team, output)
+        self._publish_success(
+            work_item_id,
+            work_item_type,
+            current_hash,
+            team,
+            output,
+            environment=environment,
+            ttl_hours=ttl_hours,
+        )
         return True
 
     def _ensure_quota_available(
@@ -372,6 +608,8 @@ class TicketOrchestrator:
         current_hash: str,
         team: str,
         output: DeployOutput,
+        environment: str = "prod",
+        ttl_hours: int | None = None,
     ) -> None:
         ticket_row = self._db.get_ticket(work_item_id) or {}
         p_tok = int(ticket_row.get("prompt_tokens") or 0)
@@ -379,10 +617,11 @@ class TicketOrchestrator:
         llm_usd = estimate_llm_cost_usd(p_tok, c_tok)
         az_cost = estimate_azure_app_cost()
         run_info = f"Pipeline run #{output.run_id}" + (f" ({output.run_url})" if output.run_url else "")
+        ttl_suffix = f", ttl : {ttl_hours}h" if ttl_hours is not None else ""
 
         summary_comment = (
             f"{BOT_MARKER} Deploiement termine et verifie (HTTP 200 + PostgreSQL OK).\n"
-            f"- Application : {output.app_name} (equipe : {team})\n"
+            f"- Application : {output.app_name} (equipe : {team}, env : {environment}{ttl_suffix})\n"
             f"- Duree pipeline : {output.duration_sec}s | {run_info}\n"
             f"- FinOps Cloud (Standard_D2als_v6, germanywestcentral) : ~{az_cost['hourly_eur']} EUR/h "
             f"(~{az_cost['monthly_eur']} EUR/mois)\n"
@@ -402,6 +641,8 @@ class TicketOrchestrator:
             public_ip=output.public_ip,
             front_url=output.front_url,
             api_url=output.api_url,
+            environment=environment,
+            ttl_hours=ttl_hours,
         )
         self._db.upsert_ticket(
             work_item_id,
@@ -416,6 +657,8 @@ class TicketOrchestrator:
             "deployment_succeeded",
             work_item_id=work_item_id,
             app_name=output.app_name,
+            environment=environment,
+            ttl_hours=ttl_hours,
             front_url=output.front_url,
             api_url=output.api_url,
             run_id=output.run_id,

@@ -242,6 +242,7 @@ def test_step_4a_runtime_var_file_permissions_argv_and_cleanup(tmp_path: Path):
         block.replace("$(keyDir)", str(key_dir))
         .replace("$(PUBLIC_IP)", "203.0.113.55")
         .replace("${{ parameters.app_name }}", "demo-app")
+        .replace("${{ parameters.environment }}", "prod")
     )
 
     fixture_pwd = "example-local-test-pass"

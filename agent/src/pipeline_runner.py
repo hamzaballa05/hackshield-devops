@@ -25,9 +25,13 @@ class PipelineRunner(Protocol):
     @property
     def requires_live_healthcheck(self) -> bool: ...
 
-    def run_deploy(self, app_name: str, region: str, team: str) -> DeployOutput: ...
+    def run_deploy(
+        self, app_name: str, region: str, team: str, environment: str = "prod"
+    ) -> DeployOutput: ...
 
-    def run_destroy(self, app_name: str, region: str, team: str) -> None: ...
+    def run_destroy(
+        self, app_name: str, region: str, team: str, environment: str = "prod"
+    ) -> None: ...
 
 
 class MockPipelineRunner:
@@ -39,7 +43,9 @@ class MockPipelineRunner:
     def requires_live_healthcheck(self) -> bool:
         return bool(self._mock_ip)
 
-    def run_deploy(self, app_name: str, region: str, team: str) -> DeployOutput:
+    def run_deploy(
+        self, app_name: str, region: str, team: str, environment: str = "prod"
+    ) -> DeployOutput:
         self._counter += 1
         host = self._mock_ip if self._mock_ip else f"mock-{app_name}.local"
         base_url = f"http://{host}"
@@ -54,7 +60,9 @@ class MockPipelineRunner:
             duration_sec=2,
         )
 
-    def run_destroy(self, app_name: str, region: str, team: str) -> None:
+    def run_destroy(
+        self, app_name: str, region: str, team: str, environment: str = "prod"
+    ) -> None:
         self._counter += 1
 
 
@@ -73,23 +81,33 @@ class AzurePipelineRunner:
     def requires_live_healthcheck(self) -> bool:
         return True
 
-    def run_deploy(self, app_name: str, region: str, team: str) -> DeployOutput:
+    def run_deploy(
+        self, app_name: str, region: str, team: str, environment: str = "prod"
+    ) -> DeployOutput:
         t0 = time.monotonic()
-        run_id, run_url = self._trigger_and_wait(app_name, region, team, action="deploy")
+        run_id, run_url = self._trigger_and_wait(
+            app_name, region, team, action="deploy", environment=environment
+        )
         output = self._ado.fetch_deploy_output(run_id=run_id, app_name=app_name)
         output.run_id = run_id
         output.run_url = run_url
         output.duration_sec = int(time.monotonic() - t0)
         return output
 
-    def run_destroy(self, app_name: str, region: str, team: str) -> None:
-        self._trigger_and_wait(app_name, region, team, action="destroy")
+    def run_destroy(
+        self, app_name: str, region: str, team: str, environment: str = "prod"
+    ) -> None:
+        self._trigger_and_wait(app_name, region, team, action="destroy", environment=environment)
 
     def _trigger_and_wait(
-        self, app_name: str, region: str, team: str, action: str
+        self, app_name: str, region: str, team: str, action: str, environment: str = "prod"
     ) -> tuple[int, str | None]:
         triggered = self._ado.trigger_pipeline(
-            app_name=app_name, region=region, team=team, action=action
+            app_name=app_name,
+            region=region,
+            team=team,
+            action=action,
+            environment=environment,
         )
         run_id = int(triggered["id"])
         run_url = ((triggered.get("_links") or {}).get("web") or {}).get("href")

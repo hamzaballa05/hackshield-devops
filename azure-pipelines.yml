@@ -7,6 +7,13 @@ parameters:
   - name: team
     type: string
     default: equipe-hssasbi
+  - name: environment
+    type: string
+    default: prod
+    values:
+      - dev
+      - staging
+      - prod
   - name: action
     type: string
     default: deploy
@@ -39,6 +46,7 @@ steps:
       REGION="${{ parameters.region }}"
       APP_NAME="${{ parameters.app_name }}"
       TEAM="${{ parameters.team }}"
+      ENVIRONMENT="${{ parameters.environment }}"
 
       if [ "$REGION" != "germanywestcentral" ]; then
         echo "##vso[task.logissue type=error]Region '$REGION' refused. Only 'germanywestcentral' is allowed."
@@ -52,7 +60,11 @@ steps:
         echo "##vso[task.logissue type=error]Invalid team '$TEAM'."
         exit 1
       fi
-      echo "Validated parameters: app=$APP_NAME region=$REGION team=$TEAM action=${{ parameters.action }}"
+      if ! [[ "$ENVIRONMENT" =~ ^(dev|staging|prod)$ ]]; then
+        echo "##vso[task.logissue type=error]Invalid environment '$ENVIRONMENT' (expected dev, staging, or prod)."
+        exit 1
+      fi
+      echo "Validated parameters: app=$APP_NAME region=$REGION team=$TEAM env=$ENVIRONMENT action=${{ parameters.action }}"
     displayName: "0 - Validate parameters and region policy"
 
   # ---------------------------------------------------------------------------
@@ -174,6 +186,7 @@ steps:
           terraform plan -input=false -out=tfplan \
             -var "app_name=${{ parameters.app_name }}" \
             -var "team=${{ parameters.team }}" \
+            -var "environment=${{ parameters.environment }}" \
             -var "ssh_public_key=$(cat $(keyDir)/id_inventaire.pub)" \
             -var "ssh_allowed_cidr=$(SSH_CIDR)"
 
@@ -223,6 +236,7 @@ steps:
             --ssh-common-args="-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$(keyDir)/known_hosts" \
             ansible/site.yml \
             -e "app_name=${{ parameters.app_name }}" \
+            -e "app_env=${{ parameters.environment }}" \
             -e "public_ip=$(PUBLIC_IP)" \
             -e "@$(keyDir)/ansible_vars.json" \
             -e "expose_api_port_8000=false"
@@ -247,6 +261,7 @@ steps:
           {
             "status": "success",
             "app_name": "${{ parameters.app_name }}",
+            "environment": "${{ parameters.environment }}",
             "public_ip": "$(PUBLIC_IP)",
             "front_url": "$(FRONT_URL)",
             "api_url": "$(API_URL)"
@@ -268,6 +283,7 @@ steps:
           terraform destroy -input=false -auto-approve \
             -var "app_name=${{ parameters.app_name }}" \
             -var "team=${{ parameters.team }}" \
+            -var "environment=${{ parameters.environment }}" \
             -var "ssh_public_key=$(cat $(keyDir)/id_inventaire.pub)" \
             -var "ssh_allowed_cidr=$(SSH_CIDR)"
 
@@ -303,6 +319,7 @@ steps:
           terraform destroy -input=false -auto-approve \
             -var "app_name=${{ parameters.app_name }}" \
             -var "team=${{ parameters.team }}" \
+            -var "environment=${{ parameters.environment }}" \
             -var "ssh_public_key=$(cat $(keyDir)/id_inventaire.pub)" \
             -var "ssh_allowed_cidr=$(SSH_CIDR)"
           echo "Destroyed resources for app=${{ parameters.app_name }}"
