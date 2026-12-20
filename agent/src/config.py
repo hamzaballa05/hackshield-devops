@@ -1,7 +1,8 @@
 import os
 from pathlib import Path
+from typing import Literal
 
-from dotenv import load_dotenv
+from dotenv import find_dotenv, load_dotenv
 from pydantic import BaseModel, Field
 
 
@@ -23,7 +24,11 @@ def _parse_bool(raw: str | None, default: bool) -> bool:
 class AgentSettings(BaseModel):
     ado_org_url: str = Field(default="https://dev.azure.com/Hackshield-DevOps")
     ado_project: str = Field(default="equipe-hssasbi")
+    ado_auth_mode: Literal["pat", "bearer"] = Field(default="pat")
     ado_pat: str = Field(default="", repr=False)
+    ado_bearer_token: str = Field(default="", repr=False)
+    ado_pat_expires_at: str = Field(default="")
+    ado_pat_warn_days: int = Field(default=7, ge=1)
     ado_pipeline_id: int = Field(default=0)
     ado_pipeline_branch: str = Field(default="main")
 
@@ -40,6 +45,8 @@ class AgentSettings(BaseModel):
     pipeline_poll_sec: int = Field(default=15, ge=2)
     healthcheck_retries: int = Field(default=15, ge=1)
     healthcheck_delay_sec: int = Field(default=4, ge=1)
+    max_pipeline_retries: int = Field(default=1, ge=0, le=2)
+    pipeline_retry_delay_sec: int = Field(default=2, ge=0)
 
     max_active_vms: int = Field(default=2, ge=1)
     auto_evict_oldest: bool = Field(default=False)
@@ -48,23 +55,38 @@ class AgentSettings(BaseModel):
 
     state_db_path: Path = Field(default=Path("agent/data/agent_state.db"))
     audit_log_path: Path = Field(default=Path("agent/data/audit.jsonl"))
+    loaded_env_file: Path | None = Field(default=None)
 
     @classmethod
     def from_env(cls, env_file: str | Path | None = None) -> "AgentSettings":
         chosen_env = env_file or os.getenv("AGENT_ENV_FILE")
+        loaded_env_path: Path | None = None
         if chosen_env:
-            load_dotenv(dotenv_path=chosen_env, override=False)
+            candidate = Path(chosen_env)
+            load_dotenv(dotenv_path=candidate, override=False)
+            if candidate.exists():
+                loaded_env_path = candidate
         else:
-            load_dotenv(override=False)
+            found = find_dotenv(usecwd=True)
+            if found:
+                load_dotenv(dotenv_path=found, override=False)
+                loaded_env_path = Path(found)
+            else:
+                load_dotenv(override=False)
 
         raw_chat_url = os.getenv(
             "OPENAI_BASE_URL",
             "https://ai-hackshield-shared.services.ai.azure.com/openai/v1/chat/completions",
         )
+        raw_auth_mode = os.getenv("ADO_AUTH_MODE", "pat").strip().lower()
         return cls(
             ado_org_url=os.getenv("ADO_ORG_URL", "https://dev.azure.com/Hackshield-DevOps").rstrip("/"),
             ado_project=os.getenv("ADO_PROJECT", "equipe-hssasbi").strip(),
+            ado_auth_mode=raw_auth_mode,  # type: ignore[arg-type]
             ado_pat=os.getenv("ADO_PAT", "").strip(),
+            ado_bearer_token=os.getenv("ADO_BEARER_TOKEN", "").strip(),
+            ado_pat_expires_at=os.getenv("ADO_PAT_EXPIRES_AT", "").strip(),
+            ado_pat_warn_days=int(os.getenv("ADO_PAT_WARN_DAYS", "7")),
             ado_pipeline_id=int(os.getenv("ADO_PIPELINE_ID", "0")),
             ado_pipeline_branch=os.getenv("ADO_PIPELINE_BRANCH", "main").strip(),
             openai_chat_url=_normalize_chat_url(raw_chat_url),
@@ -77,10 +99,13 @@ class AgentSettings(BaseModel):
             pipeline_poll_sec=int(os.getenv("PIPELINE_POLL_SEC", "15")),
             healthcheck_retries=int(os.getenv("HEALTHCHECK_RETRIES", "15")),
             healthcheck_delay_sec=int(os.getenv("HEALTHCHECK_DELAY_SEC", "4")),
+            max_pipeline_retries=int(os.getenv("MAX_PIPELINE_RETRIES", "1")),
+            pipeline_retry_delay_sec=int(os.getenv("PIPELINE_RETRY_DELAY_SEC", "2")),
             max_active_vms=int(os.getenv("MAX_ACTIVE_VMS", "2")),
             auto_evict_oldest=_parse_bool(os.getenv("AUTO_EVICT_OLDEST"), False),
             max_llm_calls_per_ticket=int(os.getenv("MAX_LLM_CALLS_PER_TICKET", "5")),
             update_ticket_state=_parse_bool(os.getenv("UPDATE_TICKET_STATE"), True),
             state_db_path=Path(os.getenv("STATE_DB_PATH", "agent/data/agent_state.db")),
             audit_log_path=Path(os.getenv("AUDIT_LOG_PATH", "agent/data/audit.jsonl")),
+            loaded_env_file=loaded_env_path,
         )
