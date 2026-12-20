@@ -45,3 +45,14 @@ deny contains msg if {
 	not rc.change.after.tags[tag]
 	msg := sprintf("%s: missing required FinOps tag '%s'.", [rc.address, tag])
 }
+
+# 5) Least-privilege SSH: port 22 must not be open to wildcard/Internet CIDRs.
+deny contains msg if {
+	some rc in input.resource_changes
+	rc.type == "azurerm_network_security_group"
+	rc.change.after != null
+	some rule in rc.change.after.security_rule
+	rule.destination_port_range == "22"
+	rule.source_address_prefix in {"*", "0.0.0.0/0", "Internet"}
+	msg := sprintf("%s: SSH rule '%s' must not allow source_address_prefix '%s' (use a /32 runner CIDR).", [rc.address, rule.name, rule.source_address_prefix])
+}

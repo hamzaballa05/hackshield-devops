@@ -100,6 +100,57 @@ steps:
 
   - bash: |
       set -euo pipefail
+      CIDR_REGEX='^([0-9]{1,3}\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$'
+      IPV4_REGEX='^([0-9]{1,3}\.){3}[0-9]{1,3}$'
+
+      validate_ipv4_octets() {
+        local ip="$1"
+        local IFS='.'
+        local -a octets
+        read -r -a octets <<< "$ip"
+        [ "${#octets[@]}" -eq 4 ] || return 1
+        for o in "${octets[@]}"; do
+          if (( 10#$o > 255 )); then
+            return 1
+          fi
+        done
+      }
+
+      OVERRIDE="${SSH_CIDR_OVERRIDE:-}"
+      if [ "$OVERRIDE" = '$(SSH_CIDR_OVERRIDE)' ]; then
+        OVERRIDE=""
+      fi
+
+      if [ -n "$OVERRIDE" ]; then
+        if [ "$OVERRIDE" = "0.0.0.0/0" ] || [ "${OVERRIDE##*/}" = "0" ]; then
+          echo "##vso[task.logissue type=error]SSH_CIDR_OVERRIDE='$OVERRIDE' is refused by least-privilege SSH policy."
+          exit 1
+        fi
+        if ! [[ "$OVERRIDE" =~ $CIDR_REGEX ]]; then
+          echo "##vso[task.logissue type=error]Invalid SSH_CIDR_OVERRIDE '$OVERRIDE' (expected IPv4 CIDR like 203.0.113.10/32)."
+          exit 1
+        fi
+        if ! validate_ipv4_octets "${OVERRIDE%%/*}"; then
+          echo "##vso[task.logissue type=error]Invalid IPv4 octets in SSH_CIDR_OVERRIDE '$OVERRIDE'."
+          exit 1
+        fi
+        SSH_CIDR="$OVERRIDE"
+      else
+        RUNNER_IP=$(curl -4 -fsS --max-time 5 https://api.ipify.org || curl -4 -fsS --max-time 5 https://ifconfig.me)
+        RUNNER_IP="$(printf '%s' "$RUNNER_IP" | tr -d '[:space:]')"
+        if ! [[ "$RUNNER_IP" =~ $IPV4_REGEX ]] || ! validate_ipv4_octets "$RUNNER_IP"; then
+          echo "##vso[task.logissue type=error]Could not resolve a valid runner public IPv4 (got '$RUNNER_IP')."
+          exit 1
+        fi
+        SSH_CIDR="${RUNNER_IP}/32"
+      fi
+
+      echo "##vso[task.setvariable variable=SSH_CIDR]$SSH_CIDR"
+      echo "Resolved SSH_CIDR=$SSH_CIDR"
+    displayName: "2b - Resolve runner public IP (/32 SSH CIDR)"
+
+  - bash: |
+      set -euo pipefail
       cd infra
       terraform init -input=false -reconfigure \
         -backend-config="resource_group_name=$(TF_STATE_RG)" \
@@ -123,7 +174,8 @@ steps:
           terraform plan -input=false -out=tfplan \
             -var "app_name=${{ parameters.app_name }}" \
             -var "team=${{ parameters.team }}" \
-            -var "ssh_public_key=$(cat $(keyDir)/id_inventaire.pub)"
+            -var "ssh_public_key=$(cat $(keyDir)/id_inventaire.pub)" \
+            -var "ssh_allowed_cidr=$(SSH_CIDR)"
 
           # --- STEP 3b: Policy-as-Code gate (conftest / OPA) ---
           # Refuse to apply unless the plan satisfies every policy in infra/policy/.
@@ -153,16 +205,29 @@ steps:
 
       - bash: |
           set -euo pipefail
+          trap 'rm -f "$(keyDir)/ansible_vars.json"' EXIT
+          (
+            umask 077
+            python3 -c 'import json, os, sys
+          with open(sys.argv[1], "w", encoding="utf-8") as fh:
+              json.dump({"db_password": os.environ["DB_PWD"]}, fh)
+          ' "$(keyDir)/ansible_vars.json"
+          )
+          chmod 600 "$(keyDir)/ansible_vars.json"
+
           # Run from repo root so roles resolve ../backend and ../frontend
-          ANSIBLE_HOST_KEY_CHECKING=False ANSIBLE_PIPELINING=True ansible-playbook \
+          ANSIBLE_HOST_KEY_CHECKING=True ANSIBLE_PIPELINING=True ansible-playbook \
             -i "$(PUBLIC_IP)," \
             -u azureuser \
             --private-key "$(keyDir)/id_inventaire" \
+            --ssh-common-args="-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=$(keyDir)/known_hosts" \
             ansible/site.yml \
             -e "app_name=${{ parameters.app_name }}" \
             -e "public_ip=$(PUBLIC_IP)" \
-            -e "db_password=$DB_PWD" \
+            -e "@$(keyDir)/ansible_vars.json" \
             -e "expose_api_port_8000=false"
+
+          rm -f "$(keyDir)/ansible_vars.json"
         displayName: "4a - Ansible deploy and CRUD smoke tests"
         env:
           DB_PWD: $(DB_PWD)
@@ -203,7 +268,8 @@ steps:
           terraform destroy -input=false -auto-approve \
             -var "app_name=${{ parameters.app_name }}" \
             -var "team=${{ parameters.team }}" \
-            -var "ssh_public_key=$(cat $(keyDir)/id_inventaire.pub)"
+            -var "ssh_public_key=$(cat $(keyDir)/id_inventaire.pub)" \
+            -var "ssh_allowed_cidr=$(SSH_CIDR)"
 
           OUT="$(Build.ArtifactStagingDirectory)/deploy-output"
           mkdir -p "$OUT"
@@ -237,7 +303,8 @@ steps:
           terraform destroy -input=false -auto-approve \
             -var "app_name=${{ parameters.app_name }}" \
             -var "team=${{ parameters.team }}" \
-            -var "ssh_public_key=$(cat $(keyDir)/id_inventaire.pub)"
+            -var "ssh_public_key=$(cat $(keyDir)/id_inventaire.pub)" \
+            -var "ssh_allowed_cidr=$(SSH_CIDR)"
           echo "Destroyed resources for app=${{ parameters.app_name }}"
         displayName: "4b - Terraform destroy"
         env:
@@ -248,5 +315,5 @@ steps:
 
   - bash: |
       rm -rf "$(keyDir)"
-    displayName: "5 - Cleanup temporary SSH keys"
+    displayName: "5 - Cleanup temporary SSH keys, var-file and known_hosts"
     condition: always()

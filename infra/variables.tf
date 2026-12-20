@@ -39,6 +39,11 @@ variable "expose_api_port_8000" {
 
 variable "ssh_allowed_cidr" {
   type        = string
-  description = "Source CIDR allowed for inbound SSH (port 22)."
-  default     = "*"
+  description = "Source IPv4 CIDR allowed for inbound SSH (port 22), e.g. runner_ip/32."
+  default     = "0.0.0.0/0"
+
+  validation {
+    condition     = can(cidrhost(var.ssh_allowed_cidr, 0)) && can(regex("^([0-9]{1,3}\\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$", var.ssh_allowed_cidr))
+    error_message = "ssh_allowed_cidr must be a valid IPv4 CIDR block (for example 203.0.113.10/32)."
+  }
 }
