@@ -12,6 +12,13 @@ from .healthcheck import verify_deployed_endpoints
 from .llm_client import DeepSeekClient
 from .models import BOT_MARKER, DeployOutput
 from .pipeline_runner import AzurePipelineRunner, MockPipelineRunner, PipelineExecutionError, PipelineRunner
+from .security import (
+    SecretRedactingFilter,
+    check_env_file_permissions,
+    check_pat_expiration,
+    collect_secret_values,
+    redact_text,
+)
 from .state_db import StateDB
 
 log = logging.getLogger("hssasbi-agent")
@@ -36,6 +43,33 @@ def _configure_logging() -> None:
     )
 
 
+def _install_secret_redaction(settings: AgentSettings) -> SecretRedactingFilter:
+    redactor = SecretRedactingFilter(collect_secret_values(settings))
+    root = logging.getLogger()
+    for target in (root, log, *root.handlers):
+        for existing in list(target.filters):
+            if isinstance(existing, SecretRedactingFilter):
+                target.removeFilter(existing)
+        target.addFilter(redactor)
+    return redactor
+
+
+def _run_startup_security_checks(settings: AgentSettings, audit: AuditLogger) -> None:
+    perm_warn = check_env_file_permissions(settings.loaded_env_file)
+    if perm_warn:
+        log.warning("%s", perm_warn)
+        audit.log("security_env_perm_warning", detail=perm_warn)
+
+    if settings.ado_auth_mode == "pat" and settings.ado_pat_expires_at:
+        expiry_alert = check_pat_expiration(
+            settings.ado_pat_expires_at, warn_days=settings.ado_pat_warn_days
+        )
+        if expiry_alert:
+            status, msg = expiry_alert
+            log.warning("PAT governance alert (%s): %s", status, msg)
+            audit.log("security_pat_expiry_alert", severity=status, detail=msg)
+
+
 class TicketOrchestrator:
     def __init__(
         self,
@@ -46,6 +80,7 @@ class TicketOrchestrator:
         llm_client: DeepSeekClient,
         pipeline_runner: PipelineRunner,
         healthcheck_fn=verify_deployed_endpoints,
+        retry_sleep_fn=time.sleep,
     ) -> None:
         self._settings = settings
         self._db = state_db
@@ -54,6 +89,8 @@ class TicketOrchestrator:
         self._llm = llm_client
         self._runner = pipeline_runner
         self._healthcheck = healthcheck_fn
+        self._retry_sleep = retry_sleep_fn
+        self._secrets = collect_secret_values(settings)
 
     def poll_once(self) -> int:
         work_item_ids = self._ado.list_candidate_work_item_ids()
@@ -64,7 +101,11 @@ class TicketOrchestrator:
                     processed += 1
             except Exception as exc:
                 log.exception("Unhandled error while processing ticket #%s", wid)
-                self._audit.log("unhandled_error", work_item_id=wid, error=str(exc))
+                self._audit.log(
+                    "unhandled_error",
+                    work_item_id=wid,
+                    error=redact_text(str(exc), self._secrets),
+                )
         return processed
 
     def process_work_item(self, work_item_id: int) -> bool:
@@ -199,10 +240,40 @@ class TicketOrchestrator:
         )
         self._db.upsert_ticket(work_item_id, current_hash, status="deploying", app_name=app_name)
 
-        try:
-            output = self._runner.run_deploy(app_name=app_name, region=region, team=team)
-        except PipelineExecutionError as exc:
-            self._record_pipeline_failure(work_item_id, current_hash, app_name, exc)
+        max_retries = self._settings.max_pipeline_retries
+        output: DeployOutput | None = None
+        for attempt in range(max_retries + 1):
+            try:
+                output = self._runner.run_deploy(app_name=app_name, region=region, team=team)
+                break
+            except PipelineExecutionError as exc:
+                safe_error = redact_text(str(exc), self._secrets)
+                if attempt < max_retries:
+                    log.warning(
+                        "Pipeline attempt %s/%s failed for ticket #%s (%s): %s. Scheduling retry.",
+                        attempt + 1,
+                        max_retries + 1,
+                        work_item_id,
+                        app_name,
+                        safe_error,
+                    )
+                    self._audit.log(
+                        "pipeline_retry_scheduled",
+                        work_item_id=work_item_id,
+                        app_name=app_name,
+                        attempt=attempt + 1,
+                        max_retries=max_retries,
+                        previous_run_id=exc.run_id,
+                        rolled_back=exc.rolled_back,
+                        error=safe_error,
+                    )
+                    if self._settings.pipeline_retry_delay_sec > 0:
+                        self._retry_sleep(self._settings.pipeline_retry_delay_sec)
+                    continue
+                self._record_pipeline_failure(work_item_id, current_hash, app_name, exc)
+                return True
+
+        if output is None:
             return True
 
         if self._runner.requires_live_healthcheck:
@@ -213,9 +284,10 @@ class TicketOrchestrator:
                 delay_sec=self._settings.healthcheck_delay_sec,
             )
             if not ok:
+                safe_detail = redact_text(hc_detail, self._secrets)
                 msg = (
                     f"{BOT_MARKER} Le pipeline s'est termine mais la verification HTTP a echoue : "
-                    f"{hc_detail}"
+                    f"{safe_detail}"
                 )
                 self._post_bot_comment(work_item_id, msg)
                 self._db.upsert_ticket(
@@ -225,7 +297,7 @@ class TicketOrchestrator:
                     app_name=app_name,
                     pipeline_run_id=output.run_id,
                 )
-                self._audit.log("healthcheck_failed", work_item_id=work_item_id, detail=hc_detail)
+                self._audit.log("healthcheck_failed", work_item_id=work_item_id, detail=safe_detail)
                 return True
 
         self._publish_success(work_item_id, work_item_type, current_hash, team, output)
@@ -263,16 +335,17 @@ class TicketOrchestrator:
     def _record_pipeline_failure(
         self, work_item_id: int, current_hash: str, app_name: str, exc: PipelineExecutionError
     ) -> None:
+        safe_error = redact_text(str(exc), self._secrets)
         link_part = f" (logs: {exc.run_url})" if exc.run_url else ""
         if exc.rolled_back:
             comment = (
                 f"{BOT_MARKER} Deploiement echoue pour '{app_name}' - auto-rollback effectue "
-                f"(ressources Azure detruites, 2 vCPU liberes). Detail : {exc}{link_part}"
+                f"(ressources Azure detruites, 2 vCPU liberes). Detail : {safe_error}{link_part}"
             )
             status = "rolled_back"
             audit_event = "pipeline_rolled_back"
         else:
-            comment = f"{BOT_MARKER} Echec d'execution du pipeline pour '{app_name}' : {exc}{link_part}"
+            comment = f"{BOT_MARKER} Echec d'execution du pipeline pour '{app_name}' : {safe_error}{link_part}"
             status = "failed"
             audit_event = "pipeline_failed"
         self._post_bot_comment(work_item_id, comment)
@@ -289,7 +362,7 @@ class TicketOrchestrator:
             app_name=app_name,
             run_id=exc.run_id,
             rolled_back=exc.rolled_back,
-            error=str(exc),
+            error=safe_error,
         )
 
     def _publish_success(
@@ -389,23 +462,32 @@ def main() -> int:
     args = parser.parse_args()
 
     settings = AgentSettings.from_env(env_file=args.env_file)
+    _install_secret_redaction(settings)
     if args.stats:
         db = StateDB(settings.state_db_path)
         print(json.dumps(db.get_finops_summary(), indent=2))
         db.close()
         return 0
 
-    if not settings.ado_pat:
-        log.error("ADO_PAT is missing. Set it in your environment or --env-file.")
-        return 1
+    if settings.ado_auth_mode == "bearer":
+        if not settings.ado_bearer_token:
+            log.error("ADO_BEARER_TOKEN is missing while ADO_AUTH_MODE=bearer.")
+            return 1
+    else:
+        if not settings.ado_pat:
+            log.error("ADO_PAT is missing. Set it in your environment or --env-file.")
+            return 1
 
     orchestrator = build_orchestrator(settings)
+    _run_startup_security_checks(settings, orchestrator._audit)
     log.info(
-        "Agent online (mode=%s, project=%s, region=%s, poll=%ss)",
+        "Agent online (mode=%s, auth=%s, project=%s, region=%s, poll=%ss, max_retries=%s)",
         settings.pipeline_mode,
+        settings.ado_auth_mode,
         settings.ado_project,
         settings.allowed_region,
         settings.poll_interval_sec,
+        settings.max_pipeline_retries,
     )
 
     if args.once:

@@ -29,10 +29,14 @@ class AzureDevOpsClient:
     def __init__(self, settings: AgentSettings, http_client: httpx.Client | None = None) -> None:
         self._settings = settings
         self._base = f"{settings.ado_org_url}/{quote(settings.ado_project)}"
-        token_bytes = f":{settings.ado_pat}".encode("utf-8")
-        basic = base64.b64encode(token_bytes).decode("ascii")
+        if settings.ado_auth_mode == "bearer":
+            auth_header = f"Bearer {settings.ado_bearer_token}"
+        else:
+            token_bytes = f":{settings.ado_pat}".encode("utf-8")
+            basic = base64.b64encode(token_bytes).decode("ascii")
+            auth_header = f"Basic {basic}"
         self._headers = {
-            "Authorization": f"Basic {basic}",
+            "Authorization": auth_header,
             "Accept": "application/json",
         }
         self._client = http_client or httpx.Client(timeout=30.0)
