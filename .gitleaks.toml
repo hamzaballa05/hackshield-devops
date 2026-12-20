@@ -1,0 +1,24 @@
+# gitleaks config for the hssasbi CI security gate.
+# Extends gitleaks' built-in rules and skips vendored / local-only paths so the
+# scan stays fast and focused on the project's own source.
+title = "hssasbi gitleaks"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Skip vendored, local-state and local-only report paths"
+paths = [
+  '''(^|/)\.git/''',
+  '''\.venv/''',
+  '''\.terraform/''',
+  '''(^|/)agent/data/''',
+  '''docs/RAPPORT-PHASE1\.md''',
+  '''docs/GUIDE-PROJET\.md''',
+  # Files that are gitignored by design (local only, never committed). The E6
+  # check below is what guarantees they are never *tracked* by git; gitleaks
+  # must not false-alarm on them when they exist in a local working tree.
+  '''(^|/)agent/\.env$''',
+  '''\.tfstate$''',
+  '''\.tfstate\.''',
+]

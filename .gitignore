@@ -9,6 +9,8 @@ __pycache__/
 *.tfstate
 *.tfstate.*
 *.tfplan
+tfplan
+tfplan.json
 *.tfvars
 !*.tfvars.example
 *.env
