@@ -141,10 +141,107 @@ class TestAnsibleStructureAndTemplates(unittest.TestCase):
         cfg_out = _render_template("roles/frontend/templates/config.js.j2", resolved)
         self.assertIn('window.API_URL = "http://20.113.10.9:8000";', cfg_out)
 
+    def test_systemd_unit_hardening_directives(self):
+        base = _load_defaults()
+        base.update(
+            {
+                "app_name": "inventaire-sec",
+                "public_ip": "20.113.10.12",
+                "db_password": "StrongPassword1234!",
+                "expose_api_port_8000": "false",
+            }
+        )
+        templar = Templar(loader=None, variables=base)
+        resolved = {
+            k: templar.template(trust_as_template(v) if isinstance(v, str) else v)
+            for k, v in base.items()
+        }
+
+        svc_out = _render_template("roles/backend/templates/inventaire-api.service.j2", resolved)
+        lines = [line.strip() for line in svc_out.splitlines()]
+
+        expected_directives = [
+            "NoNewPrivileges=true",
+            "PrivateTmp=true",
+            "ProtectSystem=strict",
+            "ProtectHome=true",
+            "ReadOnlyPaths=/opt/inventaire",
+            "PrivateDevices=true",
+            "ProtectKernelTunables=true",
+            "ProtectKernelModules=true",
+            "ProtectKernelLogs=true",
+            "ProtectControlGroups=true",
+            "ProtectClock=true",
+            "RestrictSUIDSGID=true",
+            "LockPersonality=true",
+            "RestrictNamespaces=true",
+            "RestrictRealtime=true",
+            "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX",
+            "CapabilityBoundingSet=",
+            "AmbientCapabilities=",
+            "UMask=0077",
+            "SystemCallArchitectures=native",
+        ]
+        for directive in expected_directives:
+            with self.subTest(directive=directive):
+                self.assertIn(directive, lines)
+
+        self.assertNotIn("MemoryDenyWriteExecute=true", svc_out)
+        self.assertFalse(
+            any(line.startswith("MemoryDenyWriteExecute=") for line in lines),
+            "MemoryDenyWriteExecute must not be enabled for Python/uvicorn compatibility",
+        )
+
+    def test_site_yml_pure_builtin_and_systemd_security_audit(self):
+        allowed_keys = {
+            "name", "become", "become_user", "delegate_to", "when", "notify", "listen",
+            "register", "changed_when", "failed_when", "retries", "delay", "until",
+            "loop", "environment", "no_log", "args", "vars", "tags", "block", "rescue", "always",
+        }
+        doc = yaml.safe_load((ANSIBLE_DIR / "site.yml").read_text(encoding="utf-8"))
+        self.assertIsInstance(doc, list)
+        self.assertGreaterEqual(len(doc), 1)
+
+        play = doc[0]
+        for section in ("pre_tasks", "tasks", "post_tasks"):
+            for task in play.get(section, []):
+                module_keys = [k for k in task.keys() if k not in allowed_keys]
+                self.assertEqual(len(module_keys), 1, f"Unexpected keys in site.yml ({section}): {module_keys}")
+                self.assertTrue(
+                    module_keys[0].startswith("ansible.builtin."),
+                    f"Non-builtin module {module_keys[0]} found in site.yml ({section})",
+                )
+
+        post_tasks = play.get("post_tasks", [])
+        audit_tasks = [
+            t for t in post_tasks
+            if isinstance(t.get("ansible.builtin.shell"), dict)
+            and "systemd-analyze" in t["ansible.builtin.shell"].get("cmd", "")
+        ]
+        self.assertEqual(len(audit_tasks), 1, "Expected one systemd-analyze audit task in site.yml post_tasks")
+        audit_task = audit_tasks[0]
+        self.assertEqual(audit_task["ansible.builtin.shell"].get("executable"), "/bin/sh")
+        self.assertIn("inventaire-api.service", audit_task["ansible.builtin.shell"]["cmd"])
+        self.assertIn("tail -n 1", audit_task["ansible.builtin.shell"]["cmd"])
+        self.assertIs(audit_task.get("changed_when"), False)
+        self.assertIs(audit_task.get("failed_when"), False)
+        registered_var = audit_task.get("register")
+        self.assertTrue(registered_var, "systemd-analyze audit task must register its output")
+
+        debug_tasks = [
+            t for t in post_tasks
+            if "ansible.builtin.debug" in t
+            and registered_var in str(t["ansible.builtin.debug"])
+        ]
+        self.assertGreaterEqual(
+            len(debug_tasks), 1, "Expected an ansible.builtin.debug task printing the systemd security score"
+        )
+
     def test_all_shell_tasks_pass_posix_sh_syntax_check(self):
         """Runs `sh -n` on every ansible.builtin.shell script to prevent runtime heredoc/quoting bugs."""
         files = [ANSIBLE_DIR / "site.yml"] + list(ANSIBLE_DIR.glob("roles/*/tasks/*.yml"))
         checked = 0
+        checked_cmds = []
         for path in files:
             doc = yaml.safe_load(path.read_text(encoding="utf-8"))
             task_lists = []
@@ -158,6 +255,7 @@ class TestAnsibleStructureAndTemplates(unittest.TestCase):
                     shell_spec = task.get("ansible.builtin.shell")
                     if isinstance(shell_spec, dict) and "cmd" in shell_spec:
                         checked += 1
+                        checked_cmds.append(shell_spec["cmd"])
                         res = subprocess.run(
                             ["/bin/sh", "-n"],
                             input=shell_spec["cmd"],
@@ -170,7 +268,8 @@ class TestAnsibleStructureAndTemplates(unittest.TestCase):
                             0,
                             f"POSIX sh syntax error in {path} ({task['name']}): {res.stderr}",
                         )
-        self.assertGreaterEqual(checked, 3)
+        self.assertGreaterEqual(checked, 4)
+        self.assertTrue(any("systemd-analyze" in cmd for cmd in checked_cmds))
 
 
 if __name__ == "__main__":
