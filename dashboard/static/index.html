@@ -3,50 +3,50 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>Mission Control - HackShield Read-Only Observability</title>
+  <meta name="description" content="HackShield Mission Control read-only local observability dashboard.">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23090810'/%3E%3Crect x='4' y='4' width='24' height='24' fill='none' stroke='%23f5f4fa' stroke-width='1.5'/%3E%3Cline x1='18' y1='4' x2='28' y2='14' stroke='%23ff1721' stroke-width='2.5'/%3E%3C/svg%3E">
+  <title>Mission Control - HackShield</title>
   <style>
     :root {
-      --bg-canvas: #0b1117;
-      --bg-surface: #111923;
-      --bg-elevated: #16212e;
-      --bg-row-hover: #1a2736;
-      --border-subtle: #243242;
-      --border-strong: #34475c;
+      --bg-void: #090810;
+      --bg-surface: #100e1b;
+      --bg-hover: #171429;
+      --bg-thead: #0d0b17;
 
-      --text-primary: #e8eef5;
-      --text-secondary: #a2b3c6;
-      --text-muted: #7f93a8;
+      --hairline: rgba(234, 230, 255, 0.11);
+      --hairline-strong: rgba(234, 230, 255, 0.24);
 
-      --accent-blue: #58a6ff;
-      --accent-blue-bg: rgba(88, 166, 255, 0.14);
-      --accent-blue-border: rgba(88, 166, 255, 0.38);
+      --text-primary: #f5f4fa;
+      --text-secondary: #b4afd0;
+      --text-muted: #8a84a8;
 
-      --status-ok: #56d364;
-      --status-ok-text: #8ce99a;
-      --status-ok-bg: rgba(63, 185, 80, 0.14);
-      --status-ok-border: rgba(86, 211, 100, 0.42);
+      --accent-lavender: #eae6ff;
+      --accent-lavender-ink: #1a1142;
+      --accent-violet: #8b7bff;
+      --accent-red: #ff1721;
 
-      --status-warn: #e3b341;
-      --status-warn-text: #f5d073;
-      --status-warn-bg: rgba(227, 179, 65, 0.14);
-      --status-warn-border: rgba(227, 179, 65, 0.42);
+      --ok-text: #7ee7a8;
+      --ok-bg: rgba(34, 197, 94, 0.12);
+      --ok-border: rgba(126, 231, 168, 0.34);
 
-      --status-err: #f85149;
-      --status-err-text: #ffa198;
-      --status-err-bg: rgba(248, 81, 73, 0.16);
-      --status-err-border: rgba(248, 81, 73, 0.5);
+      --warn-text: #f6cc76;
+      --warn-bg: rgba(245, 158, 11, 0.12);
+      --warn-border: rgba(246, 204, 118, 0.34);
 
-      --status-neutral-text: #c2cfdc;
-      --status-neutral-bg: rgba(159, 176, 195, 0.12);
-      --status-neutral-border: rgba(159, 176, 195, 0.3);
+      --err-text: #ff949a;
+      --err-bg: rgba(255, 23, 33, 0.14);
+      --err-border: rgba(255, 23, 33, 0.55);
 
-      --focus-ring: #79c0ff;
-      --radius-sm: 6px;
-      --radius-md: 10px;
-      --radius-pill: 999px;
+      --neutral-text: #b4afd0;
+      --neutral-bg: rgba(234, 230, 255, 0.06);
+      --neutral-border: rgba(234, 230, 255, 0.18);
 
-      --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+      --focus-ring: #eae6ff;
+      --radius: 2px;
+
+      --font-serif: Georgia, "Times New Roman", Times, serif;
+      --font-sans: "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     }
 
     *,
@@ -57,7 +57,7 @@
 
     html {
       font-family: var(--font-sans);
-      background-color: var(--bg-canvas);
+      background-color: var(--bg-void);
       color: var(--text-primary);
       -webkit-font-smoothing: antialiased;
       color-scheme: dark;
@@ -69,10 +69,17 @@
       font-family: inherit;
       font-size: 0.875rem;
       line-height: 1.5;
-      background-color: var(--bg-canvas);
+      background-color: var(--bg-void);
+      background-image: radial-gradient(
+        ellipse 68% 260px at 50% -60px,
+        rgba(108, 92, 231, 0.22),
+        transparent 72%
+      );
+      background-repeat: no-repeat;
       color: var(--text-primary);
       display: flex;
       flex-direction: column;
+      overflow-x: clip;
     }
 
     button,
@@ -85,13 +92,15 @@
     }
 
     a {
-      color: var(--accent-blue);
+      color: var(--accent-lavender);
       text-decoration: underline;
-      text-underline-offset: 2px;
+      text-underline-offset: 3px;
+      text-decoration-color: rgba(234, 230, 255, 0.4);
     }
 
     a:hover {
-      color: #8cc4ff;
+      color: #ffffff;
+      text-decoration-color: #ffffff;
     }
 
     :focus-visible {
@@ -119,158 +128,166 @@
       font-family: var(--font-mono);
     }
 
-    /* Skip link for keyboard navigation */
     .skip-link {
       position: absolute;
       top: -48px;
-      left: 16px;
+      left: 20px;
       z-index: 100;
       padding: 8px 14px;
-      background: var(--bg-elevated);
-      border: 1px solid var(--focus-ring);
-      border-radius: var(--radius-sm);
-      color: var(--text-primary);
+      background: var(--accent-lavender);
+      color: var(--accent-lavender-ink);
       text-decoration: none;
-      font-weight: 600;
+      font-weight: 700;
+      border-radius: var(--radius);
     }
 
     .skip-link:focus {
       top: 12px;
     }
 
-    /* Top Status Bar */
+    /* Header */
     .topbar {
-      position: sticky;
-      top: 0;
-      z-index: 20;
-      background-color: rgba(11, 17, 23, 0.94);
-      backdrop-filter: blur(8px);
-      border-bottom: 1px solid var(--border-subtle);
+      border-bottom: 1px solid var(--hairline);
+      background-color: rgba(9, 8, 16, 0.82);
       padding-top: env(safe-area-inset-top);
       padding-left: env(safe-area-inset-left);
       padding-right: env(safe-area-inset-right);
     }
 
     .topbar-inner {
-      max-width: 1400px;
+      max-width: 1320px;
       margin: 0 auto;
-      padding: 12px 20px;
+      padding: 18px 24px;
       display: flex;
       flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 12px 16px;
+      gap: 14px 24px;
     }
 
     .brand-group {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 14px;
       min-width: 0;
     }
 
     .brand-mark {
-      width: 34px;
-      height: 34px;
-      border-radius: var(--radius-sm);
-      background-color: var(--bg-elevated);
-      border: 1px solid var(--border-strong);
+      position: relative;
+      width: 32px;
+      height: 32px;
+      border: 1px solid rgba(245, 244, 250, 0.85);
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      color: var(--accent-blue);
+      font-family: var(--font-serif);
+      font-size: 0.9375rem;
+      font-weight: 700;
+      color: var(--text-primary);
       flex-shrink: 0;
+      overflow: hidden;
+    }
+
+    .brand-mark::after {
+      content: "";
+      position: absolute;
+      top: -2px;
+      right: -6px;
+      width: 18px;
+      height: 2px;
+      background-color: var(--accent-red);
+      transform: rotate(-45deg);
+      transform-origin: center;
     }
 
     .brand-text h1 {
       margin: 0;
-      font-size: 1.125rem;
-      line-height: 1.25;
+      font-family: var(--font-serif);
+      font-size: 1.375rem;
+      line-height: 1.15;
       font-weight: 700;
-      letter-spacing: -0.01em;
+      letter-spacing: -0.015em;
+      color: var(--text-primary);
     }
 
     .brand-meta {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 6px;
-      margin-top: 3px;
-    }
-
-    .context-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      padding: 2px 8px;
-      border-radius: var(--radius-pill);
-      background-color: var(--bg-surface);
-      border: 1px solid var(--border-subtle);
+      margin: 3px 0 0;
+      font-family: var(--font-mono);
       font-size: 0.75rem;
-      color: var(--text-secondary);
-      line-height: 1.4;
-      white-space: nowrap;
+      color: var(--text-muted);
+      letter-spacing: 0.01em;
     }
 
-    .context-chip strong {
-      color: var(--text-primary);
-      font-weight: 600;
+    .brand-meta strong {
+      color: var(--text-secondary);
+      font-weight: 500;
     }
 
     .controls-group {
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 8px;
+      gap: 10px;
     }
 
-    /* Audit Chain Integrity Badge */
+    /* Sharp Architectural Audit Status Tag */
     .integrity-badge {
       display: inline-flex;
       align-items: center;
-      gap: 7px;
-      padding: 6px 12px;
-      border-radius: var(--radius-pill);
-      font-size: 0.75rem;
-      font-weight: 700;
-      letter-spacing: 0.03em;
-      border: 1px solid var(--border-strong);
-      background-color: var(--bg-elevated);
+      gap: 8px;
+      min-height: 34px;
+      padding: 0 12px;
+      border-radius: var(--radius);
+      border: 1px solid var(--hairline-strong);
+      background-color: var(--neutral-bg);
       color: var(--text-secondary);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
       white-space: nowrap;
     }
 
+    .integrity-dot {
+      width: 6px;
+      height: 6px;
+      background-color: currentColor;
+      flex-shrink: 0;
+    }
+
     .integrity-badge[data-state="verified"] {
-      background-color: var(--status-ok-bg);
-      border-color: var(--status-ok-border);
-      color: var(--status-ok-text);
+      background-color: var(--ok-bg);
+      border-color: var(--ok-border);
+      color: var(--ok-text);
     }
 
     .integrity-badge[data-state="tampered"] {
-      background-color: var(--status-err-bg);
-      border-color: var(--status-err-border);
-      color: var(--status-err-text);
+      background-color: var(--err-bg);
+      border-color: var(--err-border);
+      color: var(--err-text);
     }
 
+    /* Sharp Text-Only Buttons (Poster 1 Lavender-White Block + Ghost Hairline) */
     .btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 6px;
       min-height: 34px;
-      padding: 6px 12px;
-      border-radius: var(--radius-sm);
-      border: 1px solid var(--border-strong);
-      background-color: var(--bg-elevated);
+      padding: 0 14px;
+      border-radius: var(--radius);
+      border: 1px solid var(--hairline-strong);
+      background-color: transparent;
       color: var(--text-primary);
       font-size: 0.8125rem;
       font-weight: 600;
+      letter-spacing: 0.01em;
       cursor: pointer;
-      transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), opacity 120ms ease;
+      transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 140ms ease, border-color 140ms ease;
     }
 
     .btn:hover:not(:disabled) {
-      background-color: #1e2d3f;
+      background-color: rgba(234, 230, 255, 0.08);
+      border-color: rgba(234, 230, 255, 0.45);
     }
 
     .btn:active:not(:disabled) {
@@ -278,52 +295,56 @@
     }
 
     .btn:disabled {
-      opacity: 0.55;
+      opacity: 0.45;
       cursor: not-allowed;
     }
 
     .btn-primary {
-      background-color: var(--accent-blue-bg);
-      border-color: var(--accent-blue-border);
-      color: #a5d6ff;
+      background-color: var(--accent-lavender);
+      border-color: var(--accent-lavender);
+      color: var(--accent-lavender-ink);
     }
 
     .btn-primary:hover:not(:disabled) {
-      background-color: rgba(88, 166, 255, 0.22);
+      background-color: #ffffff;
+      border-color: #ffffff;
     }
 
     .btn-toggle[aria-pressed="true"] {
-      border-color: var(--status-ok-border);
-      background-color: var(--status-ok-bg);
-      color: var(--status-ok-text);
+      border-color: rgba(139, 123, 255, 0.55);
+      background-color: rgba(139, 123, 255, 0.14);
+      color: var(--accent-lavender);
     }
 
-    .last-updated {
+    .sync-time {
+      font-family: var(--font-mono);
       font-size: 0.75rem;
       color: var(--text-muted);
       white-space: nowrap;
+      padding-left: 4px;
     }
 
-    /* Main Layout */
+    /* Main Container */
     .container {
       width: 100%;
-      max-width: 1400px;
+      max-width: 1320px;
       margin: 0 auto;
-      padding: 20px 20px calc(28px + env(safe-area-inset-bottom));
+      padding: 24px 24px calc(32px + env(safe-area-inset-bottom));
       display: flex;
       flex-direction: column;
-      gap: 20px;
+      gap: 28px;
       flex: 1;
     }
 
-    /* Alert Banners */
+    /* Banners */
     .banner {
       display: none;
-      align-items: flex-start;
-      gap: 12px;
+      flex-direction: column;
+      gap: 2px;
       padding: 12px 16px;
-      border-radius: var(--radius-md);
-      border: 1px solid transparent;
+      border-radius: var(--radius);
+      border: 1px solid var(--hairline);
+      border-left-width: 3px;
       font-size: 0.875rem;
     }
 
@@ -332,20 +353,22 @@
     }
 
     .banner-danger {
-      background-color: var(--status-err-bg);
-      border-color: var(--status-err-border);
-      color: var(--status-err-text);
+      background-color: var(--err-bg);
+      border-color: var(--err-border);
+      border-left-color: var(--accent-red);
+      color: var(--err-text);
     }
 
     .banner-warn {
-      background-color: var(--status-warn-bg);
-      border-color: var(--status-warn-border);
-      color: var(--status-warn-text);
+      background-color: var(--warn-bg);
+      border-color: var(--warn-border);
+      border-left-color: var(--warn-text);
+      color: var(--warn-text);
     }
 
     .banner-title {
       font-weight: 700;
-      margin: 0 0 2px;
+      margin: 0;
     }
 
     .banner-body {
@@ -354,55 +377,49 @@
       overflow-wrap: anywhere;
     }
 
-    /* KPI Grid */
-    .kpi-grid {
+    /* Unified Architectural Metric Strip (Hairline Grid, Not Detached Boxes) */
+    .kpi-strip {
       display: grid;
       grid-template-columns: repeat(4, minmax(0, 1fr));
-      gap: 14px;
+      background-color: var(--bg-surface);
+      border-top: 1px solid var(--hairline-strong);
+      border-bottom: 1px solid var(--hairline);
     }
 
-    .kpi-card {
-      background-color: var(--bg-surface);
-      border: 1px solid var(--border-subtle);
-      border-radius: var(--radius-md);
-      padding: 16px;
+    .kpi-cell {
+      padding: 18px 20px;
       display: flex;
       flex-direction: column;
       gap: 8px;
       min-width: 0;
+      border-right: 1px solid var(--hairline);
     }
 
-    .kpi-header {
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 8px;
+    .kpi-cell:last-child {
+      border-right: none;
     }
 
     .kpi-label {
       margin: 0;
       font-size: 0.75rem;
-      font-weight: 600;
+      font-weight: 500;
       text-transform: uppercase;
-      letter-spacing: 0.05em;
-      color: var(--text-secondary);
-    }
-
-    .kpi-icon {
+      letter-spacing: 0.07em;
       color: var(--text-muted);
-      flex-shrink: 0;
     }
 
     .kpi-value {
+      font-family: var(--font-serif);
       font-size: 1.625rem;
-      line-height: 1.2;
+      line-height: 1.15;
       font-weight: 700;
       color: var(--text-primary);
-      letter-spacing: -0.02em;
+      letter-spacing: -0.01em;
     }
 
     .kpi-sub {
-      font-size: 0.8125rem;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
       color: var(--text-secondary);
       display: flex;
       flex-wrap: wrap;
@@ -413,10 +430,8 @@
 
     .quota-bar-track {
       width: 100%;
-      height: 8px;
-      border-radius: var(--radius-pill);
-      background-color: var(--bg-elevated);
-      border: 1px solid var(--border-subtle);
+      height: 3px;
+      background-color: rgba(234, 230, 255, 0.14);
       overflow: hidden;
     }
 
@@ -425,79 +440,72 @@
       width: 100%;
       transform-origin: left center;
       transform: scaleX(0);
-      background-color: var(--accent-blue);
+      background-color: var(--accent-violet);
       transition: transform 240ms cubic-bezier(0.16, 1, 0.3, 1);
     }
 
     .quota-bar-fill[data-level="warn"] {
-      background-color: var(--status-warn);
+      background-color: var(--warn-text);
     }
 
     .quota-bar-fill[data-level="full"] {
-      background-color: var(--status-err);
+      background-color: var(--accent-red);
     }
 
-    /* Panels */
-    .panel {
-      background-color: var(--bg-surface);
-      border: 1px solid var(--border-subtle);
-      border-radius: var(--radius-md);
-      overflow: hidden;
-    }
-
-    .panel-header {
-      padding: 14px 16px;
-      border-bottom: 1px solid var(--border-subtle);
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px 14px;
-    }
-
-    .panel-title-wrap {
+    /* Flat Architectural Sections */
+    .section-block {
       display: flex;
       flex-direction: column;
-      gap: 2px;
-    }
-
-    .panel-title {
-      margin: 0;
-      font-size: 0.9375rem;
-      line-height: 1.3;
-      font-weight: 700;
-      color: var(--text-primary);
-      display: inline-flex;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .panel-subtitle {
-      margin: 0;
-      font-size: 0.75rem;
-      color: var(--text-muted);
-    }
-
-    .panel-actions {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
       gap: 10px;
     }
 
-    /* Two-column lower section */
+    .section-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 10px 16px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--hairline-strong);
+    }
+
+    .section-title {
+      margin: 0;
+      font-family: var(--font-serif);
+      font-size: 1.0625rem;
+      line-height: 1.25;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .section-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .section-meta {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+
     .lower-grid {
       display: grid;
-      grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
-      gap: 16px;
+      grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+      gap: 28px;
       align-items: start;
     }
 
-    /* Tables */
+    /* Clean Hairline Tables */
     .table-scroll {
       width: 100%;
       overflow-x: auto;
       -webkit-overflow-scrolling: touch;
+      background-color: var(--bg-surface);
+      border-bottom: 1px solid var(--hairline);
     }
 
     table {
@@ -510,18 +518,18 @@
     thead th {
       padding: 10px 14px;
       font-size: 0.75rem;
-      font-weight: 600;
+      font-weight: 500;
       text-transform: uppercase;
-      letter-spacing: 0.04em;
-      color: var(--text-secondary);
-      background-color: var(--bg-elevated);
-      border-bottom: 1px solid var(--border-subtle);
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      background-color: var(--bg-thead);
+      border-bottom: 1px solid var(--hairline);
       white-space: nowrap;
     }
 
     tbody td {
-      padding: 10px 14px;
-      border-bottom: 1px solid var(--border-subtle);
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--hairline);
       color: var(--text-primary);
       vertical-align: middle;
     }
@@ -531,7 +539,7 @@
     }
 
     tbody tr:hover {
-      background-color: var(--bg-row-hover);
+      background-color: var(--bg-hover);
     }
 
     .cell-muted {
@@ -542,51 +550,55 @@
       white-space: nowrap;
     }
 
-    /* Status Badges (icon + label, never color alone) */
-    .pill {
+    /* Sharp Minimal Status Tags (Text + Tiny Square Indicator) */
+    .tag {
       display: inline-flex;
       align-items: center;
-      gap: 5px;
-      padding: 2px 9px;
-      border-radius: var(--radius-pill);
+      gap: 6px;
+      padding: 2px 8px;
+      border-radius: var(--radius);
+      font-family: var(--font-mono);
       font-size: 0.75rem;
       font-weight: 600;
-      border: 1px solid var(--status-neutral-border);
-      background-color: var(--status-neutral-bg);
-      color: var(--status-neutral-text);
+      letter-spacing: 0.03em;
+      border: 1px solid var(--neutral-border);
+      background-color: var(--neutral-bg);
+      color: var(--neutral-text);
       white-space: nowrap;
     }
 
-    .pill-ok {
-      background-color: var(--status-ok-bg);
-      border-color: var(--status-ok-border);
-      color: var(--status-ok-text);
+    .tag-dot {
+      width: 5px;
+      height: 5px;
+      background-color: currentColor;
+      flex-shrink: 0;
     }
 
-    .pill-warn {
-      background-color: var(--status-warn-bg);
-      border-color: var(--status-warn-border);
-      color: var(--status-warn-text);
+    .tag-ok {
+      background-color: var(--ok-bg);
+      border-color: var(--ok-border);
+      color: var(--ok-text);
     }
 
-    .pill-err {
-      background-color: var(--status-err-bg);
-      border-color: var(--status-err-border);
-      color: var(--status-err-text);
+    .tag-warn {
+      background-color: var(--warn-bg);
+      border-color: var(--warn-border);
+      color: var(--warn-text);
     }
 
-    .pill-info {
-      background-color: var(--accent-blue-bg);
-      border-color: var(--accent-blue-border);
-      color: #a5d6ff;
+    .tag-err {
+      background-color: var(--err-bg);
+      border-color: var(--err-border);
+      color: var(--err-text);
+    }
+
+    .tag-info {
+      background-color: rgba(139, 123, 255, 0.12);
+      border-color: rgba(139, 123, 255, 0.34);
+      color: var(--accent-lavender);
     }
 
     .hash-code {
-      display: inline-block;
-      padding: 2px 6px;
-      border-radius: 4px;
-      background-color: var(--bg-elevated);
-      border: 1px solid var(--border-subtle);
       font-family: var(--font-mono);
       font-size: 0.75rem;
       color: var(--text-secondary);
@@ -595,34 +607,33 @@
     .empty-row {
       padding: 24px 16px;
       text-align: center;
-      color: var(--text-secondary);
+      color: var(--text-muted);
     }
 
-    /* Structural Skeletons */
     .skeleton {
       display: inline-block;
       height: 1em;
-      width: 60%;
-      border-radius: 4px;
-      background-color: var(--bg-elevated);
+      width: 56%;
+      background-color: rgba(234, 230, 255, 0.08);
       animation: pulse-opacity 1.4s ease-in-out infinite;
     }
 
     @keyframes pulse-opacity {
-      0%, 100% { opacity: 0.45; }
-      50% { opacity: 0.9; }
+      0%, 100% { opacity: 0.4; }
+      50% { opacity: 0.85; }
     }
 
-    /* Footer */
+    /* Minimal Colophon */
     .footer {
-      border-top: 1px solid var(--border-subtle);
-      padding: 12px 20px;
+      border-top: 1px solid var(--hairline);
+      padding: 14px 24px;
       color: var(--text-muted);
+      font-family: var(--font-mono);
       font-size: 0.75rem;
     }
 
     .footer-inner {
-      max-width: 1400px;
+      max-width: 1320px;
       margin: 0 auto;
       display: flex;
       flex-wrap: wrap;
@@ -632,8 +643,15 @@
     }
 
     @media (max-width: 1080px) {
-      .kpi-grid {
+      .kpi-strip {
         grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .kpi-cell:nth-child(2) {
+        border-right: none;
+      }
+      .kpi-cell:nth-child(1),
+      .kpi-cell:nth-child(2) {
+        border-bottom: 1px solid var(--hairline);
       }
       .lower-grid {
         grid-template-columns: minmax(0, 1fr);
@@ -642,14 +660,28 @@
 
     @media (max-width: 640px) {
       .topbar-inner {
-        padding: 10px 14px;
+        padding: 14px 16px;
       }
       .container {
-        padding: 14px 14px calc(24px + env(safe-area-inset-bottom));
-        gap: 14px;
+        padding: 18px 16px calc(24px + env(safe-area-inset-bottom));
+        gap: 22px;
       }
-      .kpi-grid {
+      .kpi-strip {
         grid-template-columns: minmax(0, 1fr);
+      }
+      .kpi-cell {
+        border-right: none;
+        border-bottom: 1px solid var(--hairline);
+        padding: 14px 16px;
+      }
+      .kpi-cell:last-child {
+        border-bottom: none;
+      }
+      .btn {
+        min-height: 44px;
+      }
+      .footer {
+        padding: 14px 16px;
       }
     }
 
@@ -664,190 +696,108 @@
   </style>
 </head>
 <body>
-  <a class="skip-link" href="#main-content">Skip to observability metrics</a>
+  <a class="skip-link" href="#main-content">Skip to telemetry</a>
 
   <div id="status-announcer" class="sr-only" role="status" aria-live="polite"></div>
 
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand-group">
-        <div class="brand-mark" aria-hidden="true">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="3" width="7" height="7" rx="1"></rect>
-            <rect x="14" y="3" width="7" height="7" rx="1"></rect>
-            <rect x="14" y="14" width="7" height="7" rx="1"></rect>
-            <rect x="3" y="14" width="7" height="7" rx="1"></rect>
-          </svg>
-        </div>
+        <div class="brand-mark" aria-hidden="true">H</div>
         <div class="brand-text">
           <h1>Mission Control</h1>
-          <div class="brand-meta">
-            <span class="context-chip">Team <strong id="meta-team">equipe-hssasbi</strong></span>
-            <span class="context-chip">Region <strong id="meta-region">germanywestcentral</strong></span>
-            <span class="context-chip" title="Bound strictly to loopback interface in read-only mode">
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <rect x="3" y="11" width="18" height="11" rx="2"></rect>
-                <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
-              </svg>
-              Read-Only <strong>127.0.0.1</strong>
-            </span>
-          </div>
+          <p class="brand-meta">
+            <strong id="meta-team">equipe-hssasbi</strong> /
+            <strong id="meta-region">germanywestcentral</strong> /
+            127.0.0.1 read-only
+          </p>
         </div>
       </div>
 
       <div class="controls-group">
         <div id="audit-integrity-badge" class="integrity-badge" data-state="checking" role="status" aria-live="polite">
-          <svg id="audit-badge-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-          </svg>
-          <span id="audit-badge-text">AUDIT CHAIN: CHECKING</span>
+          <span class="integrity-dot" aria-hidden="true"></span>
+          <span id="audit-badge-text">AUDIT: CHECKING</span>
         </div>
 
         <button id="btn-auto-refresh" type="button" class="btn btn-toggle" aria-pressed="true">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <circle cx="12" cy="12" r="9"></circle>
-            <polyline points="12 7 12 12 15 14"></polyline>
-          </svg>
           <span id="auto-refresh-label">Auto 10s: ON</span>
         </button>
 
-        <button id="btn-refresh" type="button" class="btn btn-primary">
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-            <polyline points="23 4 23 10 17 10"></polyline>
-            <polyline points="1 20 1 14 7 14"></polyline>
-            <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"></path>
-          </svg>
-          <span>Refresh</span>
-        </button>
+        <button id="btn-refresh" type="button" class="btn btn-primary">Refresh</button>
 
-        <span id="last-updated" class="last-updated mono tabular">Synced: --</span>
+        <span id="last-updated" class="sync-time tabular">--:--:--Z</span>
       </div>
     </div>
   </header>
 
   <main id="main-content" class="container">
-    <!-- Tamper Alert Banner -->
     <div id="tamper-banner" class="banner banner-danger" role="alert">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-        <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"></path>
-        <line x1="12" y1="9" x2="12" y2="13"></line>
-        <line x1="12" y1="17" x2="12.01" y2="17"></line>
-      </svg>
-      <div>
-        <p class="banner-title">Audit Hash-Chain Integrity Violation Detected</p>
-        <p id="tamper-banner-detail" class="banner-body">Audit log verification failed.</p>
-      </div>
+      <p class="banner-title">Audit Hash-Chain Violation</p>
+      <p id="tamper-banner-detail" class="banner-body">Audit log verification failed.</p>
     </div>
 
-    <!-- Missing SQLite DB Info Banner -->
     <div id="db-banner" class="banner banner-warn" role="status">
-      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-        <ellipse cx="12" cy="5" rx="9" ry="3"></ellipse>
-        <path d="M21 12c0 1.66-4 3-9 3s-9-1.34-9-3"></path>
-        <path d="M3 5v14c0 1.66 4 3 9 3s9-1.34 9-3V5"></path>
-      </svg>
-      <div>
-        <p class="banner-title">SQLite State Store Not Found (Read-Only Mode)</p>
-        <p class="banner-body">Waiting for the autonomous agent to initialize agent_state.db. Displaying clean zeroed metrics without creating or modifying files.</p>
-      </div>
+      <p class="banner-title">SQLite State Store Not Found</p>
+      <p class="banner-body">Waiting for agent_state.db in read-only mode.</p>
     </div>
 
-    <!-- KPI Cards -->
     <section aria-labelledby="kpi-heading">
-      <h2 id="kpi-heading" class="sr-only">Key Operational and FinOps Metrics</h2>
-      <div class="kpi-grid">
-        <article class="kpi-card">
-          <div class="kpi-header">
-            <h3 class="kpi-label">Azure Quota Gauge</h3>
-            <svg class="kpi-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <rect x="4" y="4" width="16" height="16" rx="2"></rect>
-              <rect x="9" y="9" width="6" height="6"></rect>
-            </svg>
-          </div>
+      <h2 id="kpi-heading" class="sr-only">Operational Metrics</h2>
+      <div class="kpi-strip">
+        <article class="kpi-cell">
+          <h3 class="kpi-label">Azure Quota Gauge</h3>
           <div id="kpi-quota-value" class="kpi-value tabular"><span class="skeleton" aria-hidden="true"></span></div>
           <div id="quota-progress" class="quota-bar-track" role="progressbar" aria-label="Azure vCPU quota utilization" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
             <div id="quota-bar-fill" class="quota-bar-fill"></div>
           </div>
           <div class="kpi-sub tabular">
-            <span id="kpi-quota-vms">-- / -- active VMs</span>
+            <span id="kpi-quota-vms">-- / -- VMs</span>
             <span id="kpi-quota-pct">--%</span>
           </div>
         </article>
 
-        <article class="kpi-card">
-          <div class="kpi-header">
-            <h3 class="kpi-label">Cloud FinOps Burn Rate</h3>
-            <svg class="kpi-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <line x1="12" y1="2" x2="12" y2="22"></line>
-              <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"></path>
-            </svg>
-          </div>
+        <article class="kpi-cell">
+          <h3 class="kpi-label">Cloud FinOps Burn Rate</h3>
           <div id="kpi-finops-hourly" class="kpi-value tabular"><span class="skeleton" aria-hidden="true"></span></div>
           <div class="kpi-sub tabular">
-            <span id="kpi-finops-monthly">Est. -- EUR/mo</span>
-            <span>Standard_D2als_v6</span>
+            <span id="kpi-finops-monthly">-- EUR/mo</span>
+            <span>D2als_v6</span>
           </div>
         </article>
 
-        <article class="kpi-card">
-          <div class="kpi-header">
-            <h3 class="kpi-label">AI Cache Efficiency</h3>
-            <svg class="kpi-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
-            </svg>
-          </div>
+        <article class="kpi-cell">
+          <h3 class="kpi-label">AI Cache Efficiency</h3>
           <div id="kpi-cache-rate" class="kpi-value tabular"><span class="skeleton" aria-hidden="true"></span></div>
           <div class="kpi-sub tabular">
-            <span id="kpi-cache-counts">-- / -- zero-token checks</span>
-            <span>SHA-256 skip</span>
+            <span id="kpi-cache-counts">-- / -- cached</span>
+            <span>0-token skip</span>
           </div>
         </article>
 
-        <article class="kpi-card">
-          <div class="kpi-header">
-            <h3 class="kpi-label">AI Token Spend</h3>
-            <svg class="kpi-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
-            </svg>
-          </div>
+        <article class="kpi-cell">
+          <h3 class="kpi-label">AI Token Spend</h3>
           <div id="kpi-tokens-total" class="kpi-value tabular"><span class="skeleton" aria-hidden="true"></span></div>
           <div class="kpi-sub tabular">
             <span id="kpi-tokens-usd">~$-- USD</span>
-            <span id="kpi-llm-calls">-- LLM calls</span>
+            <span id="kpi-llm-calls">-- calls</span>
           </div>
         </article>
       </div>
     </section>
 
-    <!-- Active Deployments & Live /health Probe Panel -->
-    <section class="panel" aria-labelledby="deployments-heading">
-      <div class="panel-header">
-        <div class="panel-title-wrap">
-          <h2 id="deployments-heading" class="panel-title">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <rect x="2" y="3" width="20" height="7" rx="1"></rect>
-              <rect x="2" y="14" width="20" height="7" rx="1"></rect>
-              <line x1="6" y1="6.5" x2="6.01" y2="6.5"></line>
-              <line x1="6" y1="17.5" x2="6.01" y2="17.5"></line>
-            </svg>
-            Active Deployments &amp; Live /health Latency Probe
-          </h2>
-          <p class="panel-subtitle">Probe targets are restricted to active deployments recorded in read-only SQLite (zero SSRF).</p>
-        </div>
-        <div class="panel-actions">
-          <span id="probe-summary" class="last-updated mono tabular">Probe: idle</span>
-          <button id="btn-probe-now" type="button" class="btn btn-primary">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline>
-            </svg>
-            <span>Probe Now</span>
-          </button>
+    <section class="section-block" aria-labelledby="deployments-heading">
+      <div class="section-head">
+        <h2 id="deployments-heading" class="section-title">Deployments</h2>
+        <div class="section-actions">
+          <span id="probe-summary" class="section-meta tabular">Probe idle</span>
+          <button id="btn-probe-now" type="button" class="btn btn-primary">Probe Now</button>
         </div>
       </div>
 
       <div class="table-scroll" tabindex="0" aria-label="Deployments and health probe results table">
         <table>
-          <caption class="sr-only">Active and historical deployments with live health check latency</caption>
+          <caption class="sr-only">Deployments and live health probe latency</caption>
           <thead>
             <tr>
               <th scope="col">App</th>
@@ -855,90 +805,69 @@
               <th scope="col">Status</th>
               <th scope="col">Public IP</th>
               <th scope="col">Endpoints</th>
-              <th scope="col">Live /health Probe</th>
-              <th scope="col">Deployed (UTC)</th>
+              <th scope="col">Health</th>
+              <th scope="col">Deployed</th>
             </tr>
           </thead>
           <tbody id="deployments-body">
             <tr>
-              <td colspan="7" class="empty-row">Loading deployments...</td>
+              <td colspan="7" class="empty-row">Loading...</td>
             </tr>
           </tbody>
         </table>
       </div>
     </section>
 
-    <!-- Tickets + Compliance Audit Stream -->
     <div class="lower-grid">
-      <section class="panel" aria-labelledby="tickets-heading">
-        <div class="panel-header">
-          <div class="panel-title-wrap">
-            <h2 id="tickets-heading" class="panel-title">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                <polyline points="14 2 14 8 20 8"></polyline>
-                <line x1="16" y1="13" x2="8" y2="13"></line>
-                <line x1="16" y1="17" x2="8" y2="17"></line>
-              </svg>
-              Ticket Lifecycle
-            </h2>
-            <p class="panel-subtitle">Ordered by most recent update in agent_state.db</p>
-          </div>
-          <span id="tickets-count" class="context-chip tabular">0 tickets</span>
+      <section class="section-block" aria-labelledby="tickets-heading">
+        <div class="section-head">
+          <h2 id="tickets-heading" class="section-title">Tickets</h2>
+          <span id="tickets-count" class="section-meta tabular">0</span>
         </div>
 
         <div class="table-scroll" tabindex="0" aria-label="Ticket lifecycle table">
           <table>
-            <caption class="sr-only">Recent Azure DevOps tickets processed by the agent</caption>
+            <caption class="sr-only">Processed Azure DevOps tickets</caption>
             <thead>
               <tr>
-                <th scope="col">#ID</th>
+                <th scope="col">ID</th>
                 <th scope="col">App</th>
                 <th scope="col">Status</th>
-                <th scope="col">Run ID</th>
-                <th scope="col">LLM Calls</th>
+                <th scope="col">Run</th>
+                <th scope="col">Calls</th>
                 <th scope="col">Tokens</th>
                 <th scope="col">Updated</th>
               </tr>
             </thead>
             <tbody id="tickets-body">
               <tr>
-                <td colspan="7" class="empty-row">Loading tickets...</td>
+                <td colspan="7" class="empty-row">Loading...</td>
               </tr>
             </tbody>
           </table>
         </div>
       </section>
 
-      <section class="panel" aria-labelledby="audit-heading">
-        <div class="panel-header">
-          <div class="panel-title-wrap">
-            <h2 id="audit-heading" class="panel-title">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
-                <polyline points="9 12 11 14 15 10"></polyline>
-              </svg>
-              Compliance Audit Stream
-            </h2>
-            <p class="panel-subtitle">SHA-256 hash-chained events from audit.jsonl (newest first)</p>
-          </div>
-          <span id="audit-head-hash" class="hash-code" title="Latest verified SHA-256 chain head">head: --</span>
+      <section class="section-block" aria-labelledby="audit-heading">
+        <div class="section-head">
+          <h2 id="audit-heading" class="section-title">Audit Stream</h2>
+          <span id="audit-head-hash" class="section-meta" title="Latest SHA-256 chain head">head: --</span>
         </div>
 
         <div class="table-scroll" tabindex="0" aria-label="Compliance audit stream table">
           <table>
-            <caption class="sr-only">Latest cryptographic audit log events</caption>
+            <caption class="sr-only">SHA-256 hash-chained audit events</caption>
             <thead>
               <tr>
-                <th scope="col">Timestamp</th>
+                <th scope="col">Time</th>
                 <th scope="col">Event</th>
                 <th scope="col">Ticket</th>
-                <th scope="col">Entry Hash</th>
+                <th scope="col">Hash</th>
               </tr>
             </thead>
             <tbody id="audit-body">
               <tr>
-                <td colspan="4" class="empty-row">Loading audit stream...</td>
+                <td colspan="4" class="empty-row">Loading...</td>
               </tr>
             </tbody>
           </table>
@@ -949,8 +878,8 @@
 
   <footer class="footer">
     <div class="footer-inner">
-      <span>HackShield Mission Control: Read-Only SQLite URI (?mode=ro), Zero Secret Loading, GET-Only API</span>
-      <span class="mono">Loopback 127.0.0.1 | Offline-Ready UI</span>
+      <span>HackShield 2nd Edition / Mission Control</span>
+      <span>SQLite ?mode=ro / GET-only / 127.0.0.1</span>
     </div>
   </footer>
 
@@ -968,7 +897,6 @@
         metaTeam: document.getElementById("meta-team"),
         metaRegion: document.getElementById("meta-region"),
         auditBadge: document.getElementById("audit-integrity-badge"),
-        auditBadgeIcon: document.getElementById("audit-badge-icon"),
         auditBadgeText: document.getElementById("audit-badge-text"),
         tamperBanner: document.getElementById("tamper-banner"),
         tamperBannerDetail: document.getElementById("tamper-banner-detail"),
@@ -1006,7 +934,14 @@
         if (!isoString) return "--";
         const d = new Date(isoString);
         if (Number.isNaN(d.getTime())) return String(isoString);
-        return d.toISOString().replace("T", " ").slice(0, 19) + "Z";
+        return d.toISOString().replace("T", " ").slice(5, 19) + "Z";
+      }
+
+      function formatTimeOnly(isoString) {
+        if (!isoString) return "--:--:--Z";
+        const d = new Date(isoString);
+        if (Number.isNaN(d.getTime())) return String(isoString);
+        return d.toISOString().slice(11, 19) + "Z";
       }
 
       function formatNumber(n) {
@@ -1026,86 +961,15 @@
         return null;
       }
 
-      function makeSvgIcon(type) {
-        const ns = "http://www.w3.org/2000/svg";
-        const svg = document.createElementNS(ns, "svg");
-        svg.setAttribute("width", "12");
-        svg.setAttribute("height", "12");
-        svg.setAttribute("viewBox", "0 0 24 24");
-        svg.setAttribute("fill", "none");
-        svg.setAttribute("stroke", "currentColor");
-        svg.setAttribute("stroke-width", "2.2");
-        svg.setAttribute("stroke-linecap", "round");
-        svg.setAttribute("stroke-linejoin", "round");
-        svg.setAttribute("aria-hidden", "true");
-
-        if (type === "ok") {
-          const poly = document.createElementNS(ns, "polyline");
-          poly.setAttribute("points", "20 6 9 17 4 12");
-          svg.appendChild(poly);
-        } else if (type === "err") {
-          const l1 = document.createElementNS(ns, "line");
-          l1.setAttribute("x1", "18"); l1.setAttribute("y1", "6");
-          l1.setAttribute("x2", "6"); l1.setAttribute("y2", "18");
-          const l2 = document.createElementNS(ns, "line");
-          l2.setAttribute("x1", "6"); l2.setAttribute("y1", "6");
-          l2.setAttribute("x2", "18"); l2.setAttribute("y2", "18");
-          svg.appendChild(l1);
-          svg.appendChild(l2);
-        } else if (type === "warn") {
-          const p = document.createElementNS(ns, "circle");
-          p.setAttribute("cx", "12"); p.setAttribute("cy", "12"); p.setAttribute("r", "9");
-          const l = document.createElementNS(ns, "line");
-          l.setAttribute("x1", "12"); l.setAttribute("y1", "8");
-          l.setAttribute("x2", "12"); l.setAttribute("y2", "13");
-          svg.appendChild(p);
-          svg.appendChild(l);
-        } else {
-          const c = document.createElementNS(ns, "circle");
-          c.setAttribute("cx", "12"); c.setAttribute("cy", "12"); c.setAttribute("r", "5");
-          svg.appendChild(c);
-        }
-        return svg;
-      }
-
-      function makePill(text, variant, iconType) {
+      function makeTag(text, variant) {
         const span = document.createElement("span");
-        span.className = "pill" + (variant ? " pill-" + variant : "");
-        span.appendChild(makeSvgIcon(iconType || "dot"));
+        span.className = "tag" + (variant ? " tag-" + variant : "");
+        const dot = document.createElement("span");
+        dot.className = "tag-dot";
+        dot.setAttribute("aria-hidden", "true");
+        span.appendChild(dot);
         span.appendChild(document.createTextNode(text));
         return span;
-      }
-
-      function setAuditBadgeIcon(state) {
-        const ns = "http://www.w3.org/2000/svg";
-        const svg = els.auditBadgeIcon;
-        while (svg.firstChild) {
-          svg.removeChild(svg.firstChild);
-        }
-        if (state === "verified") {
-          const shield = document.createElementNS(ns, "path");
-          shield.setAttribute("d", "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z");
-          const check = document.createElementNS(ns, "polyline");
-          check.setAttribute("points", "9 12 11 14 15 10");
-          svg.appendChild(shield);
-          svg.appendChild(check);
-        } else if (state === "tampered") {
-          const tri = document.createElementNS(ns, "path");
-          tri.setAttribute("d", "M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z");
-          const l1 = document.createElementNS(ns, "line");
-          l1.setAttribute("x1", "12"); l1.setAttribute("y1", "9");
-          l1.setAttribute("x2", "12"); l1.setAttribute("y2", "13");
-          const l2 = document.createElementNS(ns, "line");
-          l2.setAttribute("x1", "12"); l2.setAttribute("y1", "17");
-          l2.setAttribute("x2", "12.01"); l2.setAttribute("y2", "17");
-          svg.appendChild(tri);
-          svg.appendChild(l1);
-          svg.appendChild(l2);
-        } else {
-          const shield = document.createElementNS(ns, "path");
-          shield.setAttribute("d", "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z");
-          svg.appendChild(shield);
-        }
       }
 
       function renderAuditIntegrity(integrity) {
@@ -1119,16 +983,14 @@
 
         if (isValid) {
           els.auditBadge.setAttribute("data-state", "verified");
-          setAuditBadgeIcon("verified");
-          els.auditBadgeText.textContent = "AUDIT CHAIN: VERIFIED (" + total + ")";
+          els.auditBadgeText.textContent = "AUDIT VERIFIED (" + total + ")";
           els.tamperBanner.classList.remove("visible");
         } else {
           els.auditBadge.setAttribute("data-state", "tampered");
-          setAuditBadgeIcon("tampered");
-          els.auditBadgeText.textContent = "AUDIT CHAIN: TAMPERED";
+          els.auditBadgeText.textContent = "AUDIT TAMPERED";
           els.tamperBannerDetail.textContent =
             (integrity.error || "Hash-chain verification failed.") +
-            " Verified entries before failure: " + total + ".";
+            " Verified before failure: " + total + ".";
           els.tamperBanner.classList.add("visible");
         }
       }
@@ -1148,7 +1010,7 @@
         const utilPct = Math.min(100, Math.max(0, Number(q.utilization_pct || 0)));
 
         els.kpiQuotaValue.textContent = activeVcpus + " / " + maxVcpus + " vCPU";
-        els.kpiQuotaVms.textContent = (q.active_vms || 0) + " / " + (q.max_active_vms || 2) + " active VMs";
+        els.kpiQuotaVms.textContent = (q.active_vms || 0) + " / " + (q.max_active_vms || 2) + " VMs";
         els.kpiQuotaPct.textContent = utilPct.toFixed(1) + "%";
         els.quotaProgress.setAttribute("aria-valuenow", String(Math.round(utilPct)));
         els.quotaBarFill.style.transform = "scaleX(" + (utilPct / 100).toFixed(4) + ")";
@@ -1162,20 +1024,20 @@
 
         const f = data.finops || {};
         els.kpiFinopsHourly.textContent = Number(f.hourly_eur || 0).toFixed(3) + " EUR/h";
-        els.kpiFinopsMonthly.textContent = "Est. " + Number(f.monthly_eur || 0).toFixed(2) + " EUR/mo";
+        els.kpiFinopsMonthly.textContent = Number(f.monthly_eur || 0).toFixed(2) + " EUR/mo";
 
         els.kpiCacheRate.textContent = Number(f.cache_hit_rate_pct || 0).toFixed(1) + "%";
         els.kpiCacheCounts.textContent =
-          formatNumber(f.cache_hits) + " / " + formatNumber(f.checks_total) + " zero-token checks";
+          formatNumber(f.cache_hits) + " / " + formatNumber(f.checks_total) + " cached";
 
         els.kpiTokensTotal.textContent = formatNumber(f.total_tokens) + " tok";
         els.kpiTokensUsd.textContent = "~$" + Number(f.estimated_llm_usd || 0).toFixed(5) + " USD";
-        els.kpiLlmCalls.textContent = formatNumber(f.llm_calls_total) + " LLM calls";
+        els.kpiLlmCalls.textContent = formatNumber(f.llm_calls_total) + " calls";
 
         renderDeployments(data.deployments || []);
         renderTickets(data.tickets || []);
 
-        els.lastUpdated.textContent = "Synced: " + formatUtcShort(data.generated_at);
+        els.lastUpdated.textContent = formatTimeOnly(data.generated_at);
       }
 
       function renderDeployments(deployments) {
@@ -1185,7 +1047,7 @@
           const td = document.createElement("td");
           td.colSpan = 7;
           td.className = "empty-row";
-          td.textContent = "No deployments recorded in SQLite yet.";
+          td.textContent = "No deployments recorded.";
           tr.appendChild(td);
           els.deploymentsBody.appendChild(tr);
           return;
@@ -1203,15 +1065,15 @@
           tr.appendChild(tdApp);
 
           const tdTicket = document.createElement("td");
-          tdTicket.className = "mono tabular cell-nowrap";
+          tdTicket.className = "mono tabular cell-nowrap cell-muted";
           tdTicket.textContent = "#" + String(dep.work_item_id ?? "--");
           tr.appendChild(tdTicket);
 
           const tdStatus = document.createElement("td");
           tdStatus.appendChild(
             isActive
-              ? makePill("ACTIVE", "ok", "ok")
-              : makePill(String(dep.status || "DESTROYED").toUpperCase(), "", "dot")
+              ? makeTag("ACTIVE", "ok")
+              : makeTag(String(dep.status || "DESTROYED").toUpperCase(), "")
           );
           tr.appendChild(tdStatus);
 
@@ -1254,16 +1116,16 @@
           const probe = probeByApp[dep.app_name];
           if (!isActive) {
             tdProbe.className = "cell-muted";
-            tdProbe.textContent = "Inactive";
+            tdProbe.textContent = "--";
           } else if (!probe) {
-            tdProbe.appendChild(makePill("Not probed", "info", "dot"));
+            tdProbe.appendChild(makeTag("IDLE", "info"));
           } else if (probe.ok) {
             tdProbe.appendChild(
-              makePill("HTTP " + probe.status_code + " (" + Number(probe.latency_ms).toFixed(0) + " ms)", "ok", "ok")
+              makeTag(probe.status_code + " / " + Number(probe.latency_ms).toFixed(0) + "ms", "ok")
             );
           } else {
-            const errLabel = probe.status_code ? "HTTP " + probe.status_code : (probe.error || "Unreachable");
-            tdProbe.appendChild(makePill(errLabel, "err", "err"));
+            const errLabel = probe.status_code ? "HTTP " + probe.status_code : (probe.error || "DOWN");
+            tdProbe.appendChild(makeTag(errLabel, "err"));
           }
           tr.appendChild(tdProbe);
 
@@ -1276,18 +1138,25 @@
         }
       }
 
-      function ticketStatusPill(status) {
+      function ticketStatusTag(status) {
         const s = String(status || "unknown").toLowerCase();
         if (s === "deployed" || s === "done" || s === "completed") {
-          return makePill(s.toUpperCase(), "ok", "ok");
+          return makeTag(s.toUpperCase(), "ok");
         }
-        if (s === "failed" || s === "rejected" || s === "error") {
-          return makePill(s.toUpperCase(), "err", "err");
+        if (s === "failed" || s === "rejected" || s === "rolled_back" || s === "circuit_open" || s === "error") {
+          return makeTag(s.toUpperCase(), "err");
         }
-        if (s === "analyzing" || s === "running" || s === "deploying" || s === "clarification_needed") {
-          return makePill(s.toUpperCase(), "warn", "warn");
+        if (
+          s === "analyzing" ||
+          s === "running" ||
+          s === "deploying" ||
+          s === "waiting_info" ||
+          s === "waiting_quota" ||
+          s === "clarification_needed"
+        ) {
+          return makeTag(s.toUpperCase(), "warn");
         }
-        return makePill(s.toUpperCase(), "info", "dot");
+        return makeTag(s.toUpperCase(), "info");
       }
 
       function renderTickets(tickets) {
@@ -1299,7 +1168,7 @@
           const td = document.createElement("td");
           td.colSpan = 7;
           td.className = "empty-row";
-          td.textContent = "No tickets processed yet.";
+          td.textContent = "No tickets processed.";
           tr.appendChild(td);
           els.ticketsBody.appendChild(tr);
           return;
@@ -1319,7 +1188,7 @@
           tr.appendChild(tdApp);
 
           const tdStatus = document.createElement("td");
-          tdStatus.appendChild(ticketStatusPill(t.status));
+          tdStatus.appendChild(ticketStatusTag(t.status));
           tr.appendChild(tdStatus);
 
           const tdRun = document.createElement("td");
@@ -1361,7 +1230,7 @@
           const td = document.createElement("td");
           td.colSpan = 4;
           td.className = "empty-row";
-          td.textContent = "No audit events recorded yet.";
+          td.textContent = "No audit events.";
           tr.appendChild(td);
           els.auditBody.appendChild(tr);
           return;
@@ -1372,13 +1241,13 @@
 
           const tdTs = document.createElement("td");
           tdTs.className = "mono tabular cell-nowrap cell-muted";
-          tdTs.textContent = formatUtcShort(entry.ts);
+          tdTs.textContent = formatTimeOnly(entry.ts);
           tr.appendChild(tdTs);
 
           const tdEvent = document.createElement("td");
           const evName = String(entry.event || "unknown");
           if (evName === "corrupt_entry") {
-            tdEvent.appendChild(makePill("CORRUPT ENTRY", "err", "err"));
+            tdEvent.appendChild(makeTag("CORRUPT", "err"));
           } else {
             const evSpan = document.createElement("span");
             evSpan.className = "mono";
@@ -1397,7 +1266,7 @@
           const code = document.createElement("code");
           code.className = "hash-code";
           if (typeof entry.entry_hash === "string" && entry.entry_hash.length > 0) {
-            code.textContent = entry.entry_hash.slice(0, 12);
+            code.textContent = entry.entry_hash.slice(0, 10);
             code.title = entry.entry_hash;
           } else {
             code.textContent = "unsigned";
@@ -1425,10 +1294,10 @@
           ]);
           renderOverview(overviewData);
           renderAuditStream(auditData);
-          announce("Dashboard telemetry refreshed.");
-        } catch (err) {
-          els.lastUpdated.textContent = "Sync error";
-          announce("Failed to refresh dashboard telemetry.");
+          announce("Telemetry refreshed.");
+        } catch (_err) {
+          els.lastUpdated.textContent = "sync error";
+          announce("Failed to refresh telemetry.");
         } finally {
           els.btnRefresh.disabled = false;
         }
@@ -1436,7 +1305,7 @@
 
       async function runHealthProbe() {
         els.btnProbeNow.disabled = true;
-        els.probeSummary.textContent = "Probe: running...";
+        els.probeSummary.textContent = "Probing...";
         try {
           const res = await fetch("/api/health-probe", { cache: "no-store" });
           if (!res.ok) {
@@ -1452,12 +1321,12 @@
           const total = Number(data.total_active || 0);
           els.probeSummary.textContent =
             total === 0
-              ? "Probe: 0 active targets"
-              : "Probe: " + okCount + "/" + total + " healthy (" + formatUtcShort(data.checked_at) + ")";
-          announce("Health probe completed: " + okCount + " of " + total + " healthy.");
+              ? "0 active targets"
+              : okCount + "/" + total + " healthy (" + formatTimeOnly(data.checked_at) + ")";
+          announce("Probe finished: " + okCount + " of " + total + " healthy.");
           await fetchDashboardData();
         } catch (_err) {
-          els.probeSummary.textContent = "Probe: error";
+          els.probeSummary.textContent = "Probe error";
           announce("Health probe failed.");
         } finally {
           els.btnProbeNow.disabled = false;
