@@ -253,7 +253,19 @@ class TicketOrchestrator:
             raise RuntimeError("Validated decision is missing required parameters")
 
         if decision.action == "destroy":
-            return self._handle_destroy(work_item_id, current_hash, decision.app_name, decision.region, decision.team)
+            last_author = (
+                max(snapshot.human_comments, key=lambda c: c.id).author or None
+                if snapshot.human_comments
+                else None
+            )
+            return self._handle_destroy(
+                work_item_id,
+                current_hash,
+                decision.app_name,
+                decision.region,
+                decision.team,
+                author=last_author,
+            )
 
         return self._handle_deploy(
             work_item_id=work_item_id,
@@ -401,6 +413,7 @@ class TicketOrchestrator:
             work_item_id=work_item_id,
             command="destroy",
             app_name=app_slug,
+            author=cmd.author,
             llm_tokens=0,
         )
         return self._handle_destroy(
@@ -409,11 +422,44 @@ class TicketOrchestrator:
             app_slug,
             self._settings.allowed_region,
             self._settings.ado_project,
+            author=cmd.author,
         )
 
     def _handle_destroy(
-        self, work_item_id: int, current_hash: str, app_name: str, region: str, team: str
+        self,
+        work_item_id: int,
+        current_hash: str,
+        app_name: str,
+        region: str,
+        team: str,
+        author: str | None = None,
     ) -> bool:
+        # Single authorization point for both destroy paths (ChatOps and LLM free text):
+        # only an app currently active in the agent state can be destroyed. Resources the
+        # agent did not deploy (manual VMs, unknown or already destroyed apps) are refused.
+        deployment = next(
+            (d for d in self._db.list_active_deployments() if d["app_name"] == app_name),
+            None,
+        )
+        if deployment is None:
+            self._post_bot_comment(
+                work_item_id,
+                format_rejection_comment(
+                    f"L'application '{app_name}' n'est pas une application active deployee par l'agent. "
+                    "Seules les applications deployees via un ticket peuvent etre supprimees."
+                ),
+            )
+            self._db.upsert_ticket(work_item_id, current_hash, status="rejected", app_name=app_name)
+            self._audit.log(
+                "destroy_refused",
+                work_item_id=work_item_id,
+                app_name=app_name,
+                author=author,
+                reason="app_not_active",
+            )
+            return True
+
+        origin_ticket = int(deployment["work_item_id"])
         try:
             self._runner.run_destroy(app_name=app_name, region=region, team=team)
         except PipelineExecutionError as exc:
@@ -424,9 +470,18 @@ class TicketOrchestrator:
         self._db.upsert_ticket(work_item_id, current_hash, status="destroyed", app_name=app_name)
         self._post_bot_comment(
             work_item_id,
-            f"{BOT_MARKER} Ressources Azure de l'application '{app_name}' supprimees (2 vCPU liberes).",
+            (
+                f"{BOT_MARKER} Ressources Azure de l'application '{app_name}' supprimees "
+                f"(deployee via le ticket #{origin_ticket}, 2 vCPU liberes)."
+            ),
         )
-        self._audit.log("app_destroyed", work_item_id=work_item_id, app_name=app_name)
+        self._audit.log(
+            "app_destroyed",
+            work_item_id=work_item_id,
+            app_name=app_name,
+            origin_work_item_id=origin_ticket,
+            author=author,
+        )
         return True
 
     def _call_runner_deploy(

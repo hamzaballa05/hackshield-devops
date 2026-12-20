@@ -63,14 +63,14 @@ $auto_tfvars"
 ok "no *.auto.tfvars and no ansible/host_vars/"
 
 # ---------------------------------------------------------------------------
-# 4) pytest - backend + agent + ansible unit tests.
+# 4) pytest - backend + agent + ansible + dashboard unit tests.
 # ---------------------------------------------------------------------------
-echo "== [4/5] pytest (backend + agent + ansible) =="
+echo "== [4/5] pytest (backend + agent + ansible + dashboard) =="
 PY="${GATE_PYTHON:-}"
 if [ -z "$PY" ]; then
   if [ -x ".venv/bin/python" ]; then PY=".venv/bin/python"; else PY="python3"; fi
 fi
-"$PY" -m pytest backend/tests agent/tests ansible/tests -q || fail "unit tests failed"
+"$PY" -m pytest backend/tests agent/tests ansible/tests dashboard/tests -q || fail "unit tests failed"
 ok "unit tests passed"
 
 # ---------------------------------------------------------------------------

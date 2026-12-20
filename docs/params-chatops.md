@@ -32,7 +32,7 @@ Before invoking `DeepSeek-V4-Flash`, `agent/src/chatops.py` parses leading slash
 | `/help` | Posts accepted mandatory/optional parameters, security policy locks, and ChatOps usage. | `0` |
 | `/status` | Reports active VMs, `X/4 vCPU` quota, EUR/h FinOps burn rate, SHA-256 cache hit rate, LLM spend, and live `audit.jsonl` integrity status (`VERIFIED` / `TAMPERED`). | `0` |
 | `/health <app>` | Probes `GET /` and `GET /health` for an active app recorded in SQLite (zero SSRF: never probes arbitrary URLs). | `0` |
-| `/destroy <app>` | Validates `<app>` deterministically (blocks shell metacharacters) and triggers `action=destroy` directly to free 2 vCPU. | `0` |
+| `/destroy <app>` | Validates `<app>` deterministically (blocks shell metacharacters) and triggers `action=destroy` directly to free 2 vCPU. Only apps active in the agent state are accepted (manual or unknown apps are refused); the author and the originating ticket are written to the audit log. The same rule applies to free-text destroy requests analysed by the LLM. | `0` |
 
 ## 3. Verification
 

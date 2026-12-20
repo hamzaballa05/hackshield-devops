@@ -15,9 +15,10 @@ class ChatOpsCommand:
     command: Literal["help", "status", "health", "destroy"]
     arg: str | None = None
     raw_line: str = ""
+    author: str | None = None
 
 
-def _extract_command_from_text(text: str) -> ChatOpsCommand | None:
+def _extract_command_from_text(text: str, author: str | None = None) -> ChatOpsCommand | None:
     if not text:
         return None
     for line in text.replace("\r\n", "\n").split("\n"):
@@ -29,6 +30,7 @@ def _extract_command_from_text(text: str) -> ChatOpsCommand | None:
                 command=cmd,  # type: ignore[arg-type]
                 arg=raw_arg,
                 raw_line=line.strip(),
+                author=author,
             )
     return None
 
@@ -36,7 +38,8 @@ def _extract_command_from_text(text: str) -> ChatOpsCommand | None:
 def parse_chatops_command(snapshot: TicketSnapshot) -> ChatOpsCommand | None:
     if snapshot.human_comments:
         ordered = sorted(snapshot.human_comments, key=lambda c: c.id)
-        return _extract_command_from_text(ordered[-1].text)
+        last = ordered[-1]
+        return _extract_command_from_text(last.text, author=last.author or None)
 
     for source in (snapshot.description, snapshot.title):
         cmd = _extract_command_from_text(source)

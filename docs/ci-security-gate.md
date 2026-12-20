@@ -28,7 +28,7 @@ Script unique : [`ci/security_gate.sh`](../ci/security_gate.sh) (même script en
    `xox...`).
 3. **E2** : aucun `*.auto.tfvars` (chargé automatiquement par Terraform) ni répertoire
    `ansible/host_vars/` (empêche un override silencieux de variables comme `ssh_allowed_cidr`).
-4. **pytest** : `backend/tests` + `agent/tests` + `ansible/tests`.
+4. **pytest** : `backend/tests` + `agent/tests` + `ansible/tests` + `dashboard/tests`.
 5. **terraform fmt -check** (`infra` + `infra/bootstrap`) + **ansible-playbook --syntax-check**.
 
 ### STEP 3b - Policy-as-Code (après `terraform plan`, avant `apply`)

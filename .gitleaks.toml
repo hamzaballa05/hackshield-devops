@@ -21,4 +21,8 @@ paths = [
   '''(^|/)agent/\.env$''',
   '''\.tfstate$''',
   '''\.tfstate\.''',
+  # Python bytecode generated locally by pytest: derived from tracked sources that
+  # are already scanned, and never committed (__pycache__/ is gitignored).
+  '''(^|/)__pycache__/''',
+  '''\.pyc$''',
 ]
