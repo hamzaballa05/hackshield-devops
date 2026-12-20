@@ -1,4 +1,4 @@
-# CI Security & Policy Gate (Phase 2 — fonctionnalité 1/8)
+# CI Security & Policy Gate (Phase 2 - fonctionnalite 1/8)
 
 > Un **garde-fou sécurité + qualité bloquant**, exécuté **avant tout déploiement**, rapide et
 > **100 % local** sur l'agent `HAMZA-BALLA`. Si le gate échoue, **aucune ressource Azure n'est créée**.
@@ -18,20 +18,20 @@ Le gate transforme ces risques en **échecs de pipeline explicites, avant `terra
 
 ## 2. Comment ça marche (2 temps)
 
-### STEP 0a — checks OFFLINE (avant `az login`, tout bloquant)
+### STEP 0a - checks OFFLINE (avant `az login`, tout bloquant)
 Script unique : [`ci/security_gate.sh`](../ci/security_gate.sh) (même script en local et en pipeline).
-1. **gitleaks** — scan de secrets du dépôt (config [`.gitleaks.toml`](../.gitleaks.toml) : règles par
+1. **gitleaks** : scan de secrets du dépôt (config [`.gitleaks.toml`](../.gitleaks.toml) : règles par
    défaut + allowlist des chemins *gitignored par conception* : `.venv`, `.terraform`, `agent/.env`,
    `*.tfstate`, `agent/data/`, rapports locaux).
-2. **E6** — aucun fichier sensible **tracké par git** (`.env`, `*.tfstate`, `*.pem`, `*.key`) et aucun
-   **motif de secret** dans les fichiers trackés (en-tête `BEGIN … PRIVATE KEY`, `AKIA…`, `ghp_…`,
-   `xox…`).
-3. **E2** — aucun `*.auto.tfvars` (chargé automatiquement par Terraform) ni répertoire
+2. **E6** : aucun fichier sensible **tracké par git** (`.env`, `*.tfstate`, `*.pem`, `*.key`) et aucun
+   **motif de secret** dans les fichiers trackés (en-tête `BEGIN ... PRIVATE KEY`, `AKIA...`, `ghp_...`,
+   `xox...`).
+3. **E2** : aucun `*.auto.tfvars` (chargé automatiquement par Terraform) ni répertoire
    `ansible/host_vars/` (empêche un override silencieux de variables comme `ssh_allowed_cidr`).
-4. **pytest** — `backend/tests` + `agent/tests` + `ansible/tests`.
+4. **pytest** : `backend/tests` + `agent/tests` + `ansible/tests`.
 5. **terraform fmt -check** (`infra` + `infra/bootstrap`) + **ansible-playbook --syntax-check**.
 
-### STEP 3b — Policy-as-Code (après `terraform plan`, avant `apply`)
+### STEP 3b - Policy-as-Code (après `terraform plan`, avant `apply`)
 Dans le pipeline (étape « 3b/4a ») :
 ```bash
 terraform plan -out=tfplan ...
@@ -67,21 +67,21 @@ Le gate ajoute `~/.local/bin` au `PATH`. `pytest` utilise le venv du projet
 
 ## 4. Preuves de test
 
-### Test 1 — code propre → le gate passe ✅ (et le deploy marche toujours)
+### Test 1 - code propre -> le gate passe (et le deploy marche toujours)
 `ci/security_gate.sh` sur le dépôt propre : **5/5 checks OK**, `47 passed, 1 skipped` (pytest),
 `terraform fmt` + `ansible syntax` OK. Le run de pipeline complet (deploy `app-test`) a ensuite
 franchi 0a **et** 3b (conftest sur le plan réel) puis déployé l'app (health `/health` + front 200),
 avant `destroy`. *(run id et détails : voir récap de session / section ci-dessous une fois rempli.)*
 
-### Test 2 — preuve que ça BLOQUE
-- **Secret (gitleaks)** : injection d'un secret haute-entropie réaliste dans un fichier →
-  `leaks found: 1` → `❌ GATE FAIL` (exit 1). Après retrait → le gate repasse ✅.
-  *(Note : la clé d'exemple AWS bien connue `AKIA…EXAMPLE` est dans l'allowlist intégrée de gitleaks ;
+### Test 2 - preuve que ça BLOQUE
+- **Secret (gitleaks)** : injection d'un secret haute-entropie réaliste dans un fichier ->
+  `leaks found: 1` -> `[FAIL] GATE FAIL` (exit 1). Après retrait -> le gate repasse.
+  *(Note : la clé d'exemple AWS bien connue `AKIA...EXAMPLE` est dans l'allowlist intégrée de gitleaks ;
   on teste donc avec un secret réaliste non allowlisté.)*
-- **Policy (conftest)** : plan Terraform réel → **4 passed / 0 failures** (exit 0). Même plan **altéré**
-  (`size=Standard_D4as_v5`, `location=westeurope`, tag `numero` retiré) → **3 failures** (exit 1).
+- **Policy (conftest)** : plan Terraform réel -> **4 passed / 0 failures** (exit 0). Même plan **altéré**
+  (`size=Standard_D4as_v5`, `location=westeurope`, tag `numero` retiré) -> **3 failures** (exit 1).
 
-### Test 3 — STEP 0a est rapide (offline)
+### Test 3 - STEP 0a est rapide (offline)
 Gate complet (gitleaks + E6 + E2 + pytest + fmt/syntax) mesuré à **≈ 2,8 s** en local, sans réseau
 (gitleaks seul ≈ 50 ms).
 

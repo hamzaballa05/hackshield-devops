@@ -18,15 +18,15 @@ cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 fail() {
   echo "##vso[task.logissue type=error]SECURITY GATE: $*" 2>/dev/null || true
-  echo "❌ GATE FAIL: $*" >&2
+  echo "[FAIL] GATE FAIL: $*" >&2
   exit 1
 }
-ok() { echo "✅ $*"; }
+ok() { echo "[OK] $*"; }
 
 t0=$(date +%s.%N)
 
 # ---------------------------------------------------------------------------
-# 1) gitleaks — secret scan of the working tree (filesystem).
+# 1) gitleaks - secret scan of the working tree (filesystem).
 # ---------------------------------------------------------------------------
 echo "== [1/5] gitleaks (secret scan) =="
 command -v gitleaks >/dev/null 2>&1 || fail "gitleaks not installed (see docs/ci-security-gate.md)"
@@ -34,7 +34,7 @@ gitleaks dir . --no-banner --redact --config .gitleaks.toml || fail "gitleaks fo
 ok "no secret detected by gitleaks"
 
 # ---------------------------------------------------------------------------
-# 2) E6 — no sensitive file tracked by git, no secret pattern in tracked files.
+# 2) E6 - no sensitive file tracked by git, no secret pattern in tracked files.
 # ---------------------------------------------------------------------------
 echo "== [2/5] E6 (no sensitive file tracked) =="
 tracked_bad="$(git ls-files | grep -E '(^|/)\.env$|\.tfstate$|\.tfstate\.|\.pem$|\.key$' || true)"
@@ -52,7 +52,7 @@ fi
 ok "no sensitive file / secret pattern tracked"
 
 # ---------------------------------------------------------------------------
-# 3) E2 — no silent override of infra inputs:
+# 3) E2 - no silent override of infra inputs:
 #    no *.auto.tfvars (auto-loaded by Terraform) and no ansible/host_vars/.
 # ---------------------------------------------------------------------------
 echo "== [3/5] E2 (no silent override) =="
@@ -63,7 +63,7 @@ $auto_tfvars"
 ok "no *.auto.tfvars and no ansible/host_vars/"
 
 # ---------------------------------------------------------------------------
-# 4) pytest — backend + agent + ansible unit tests.
+# 4) pytest - backend + agent + ansible unit tests.
 # ---------------------------------------------------------------------------
 echo "== [4/5] pytest (backend + agent + ansible) =="
 PY="${GATE_PYTHON:-}"
@@ -85,5 +85,5 @@ ansible-playbook --syntax-check -i "127.0.0.1," ansible/site.yml \
 ok "terraform fmt OK, ansible syntax OK"
 
 t1=$(date +%s.%N)
-echo "────────────────────────────────────────────"
-printf "✅ OFFLINE SECURITY GATE PASSED in %.2fs\n" "$(echo "$t1 - $t0" | bc)"
+echo "--------------------------------------------"
+printf "[OK] OFFLINE SECURITY GATE PASSED in %.2fs\n" "$(echo "$t1 - $t0" | bc)"

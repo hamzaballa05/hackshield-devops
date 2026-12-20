@@ -68,7 +68,7 @@ steps:
     displayName: "0 - Validate parameters and region policy"
 
   # ---------------------------------------------------------------------------
-  # 0a) SECURITY & POLICY GATE (offline, blocking) — runs BEFORE any az login.
+  # 0a) SECURITY & POLICY GATE (offline, blocking) - runs BEFORE any az login.
   #     Secrets scan + sensitive-file/override checks + unit tests + fmt/syntax.
   #     Any finding makes the pipeline fail here, before touching Azure.
   # ---------------------------------------------------------------------------
