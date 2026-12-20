@@ -52,6 +52,17 @@ steps:
       echo "Validated parameters: app=$APP_NAME region=$REGION team=$TEAM action=${{ parameters.action }}"
     displayName: "0 - Validate parameters and region policy"
 
+  # ---------------------------------------------------------------------------
+  # 0a) SECURITY & POLICY GATE (offline, blocking) — runs BEFORE any az login.
+  #     Secrets scan + sensitive-file/override checks + unit tests + fmt/syntax.
+  #     Any finding makes the pipeline fail here, before touching Azure.
+  # ---------------------------------------------------------------------------
+  - bash: |
+      set -euo pipefail
+      export GATE_PYTHON="${GATE_PYTHON:-$HOME/hackshield/Crud-app/.venv/bin/python}"
+      bash ci/security_gate.sh
+    displayName: "0a - Security & policy gate (offline)"
+
   - bash: |
       set -euo pipefail
       az login --service-principal -u "$ARM_CLIENT_ID" -p "$ARM_CLIENT_SECRET" \
@@ -103,11 +114,23 @@ steps:
   - ${{ if eq(parameters.action, 'deploy') }}:
       - bash: |
           set -euo pipefail
+          export PATH="$HOME/.local/bin:$PATH"
           cd infra
-          terraform apply -input=false -auto-approve \
+          # Plan first (do not auto-apply) so policies can inspect it.
+          terraform plan -input=false -out=tfplan \
             -var "app_name=${{ parameters.app_name }}" \
             -var "team=${{ parameters.team }}" \
             -var "ssh_public_key=$(cat $(keyDir)/id_inventaire.pub)"
+
+          # --- STEP 3b: Policy-as-Code gate (conftest / OPA) ---
+          # Refuse to apply unless the plan satisfies every policy in infra/policy/.
+          terraform show -json tfplan > tfplan.json
+          echo "== conftest (OPA policies on the Terraform plan) =="
+          conftest test tfplan.json --policy policy --no-color
+          rm -f tfplan.json
+
+          # Apply ONLY the exact plan that passed the policies.
+          terraform apply -input=false tfplan
 
           PUBLIC_IP=$(terraform output -raw public_ip)
           FRONT_URL=$(terraform output -raw front_url | sed 's:/*$::')
@@ -116,7 +139,7 @@ steps:
           echo "##vso[task.setvariable variable=FRONT_URL]$FRONT_URL"
           echo "##vso[task.setvariable variable=API_URL]$API_URL"
           echo "Provisioned VM public_ip=$PUBLIC_IP"
-        displayName: "4a - Terraform apply"
+        displayName: "3b/4a - Terraform plan -> policy gate -> apply"
         env:
           ARM_CLIENT_ID: $(ARM_CLIENT_ID)
           ARM_CLIENT_SECRET: $(ARM_CLIENT_SECRET)
