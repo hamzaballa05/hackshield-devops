@@ -15,12 +15,29 @@ ExecStart={{ backend_venv_dir }}/bin/uvicorn app.main:app --host {{ '0.0.0.0' if
 Restart=always
 RestartSec=3
 
-# Least-privilege systemd hardening
+# Least-privilege systemd hardening (Ubuntu 22.04 LTS, Python/uvicorn/psycopg3-safe)
+# AF_INET/AF_INET6 are required for uvicorn TCP sockets and PostgreSQL TCP; AF_UNIX is required for local PostgreSQL and DNS resolver sockets.
+# MemoryDenyWriteExecute is intentionally omitted because libffi and Python C-extensions can require W+X mappings on Ubuntu 22.04.
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 ReadOnlyPaths={{ backend_root }}
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+RestrictSUIDSGID=true
+LockPersonality=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+CapabilityBoundingSet=
+AmbientCapabilities=
+UMask=0077
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target

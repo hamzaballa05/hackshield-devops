@@ -127,6 +127,24 @@
         status_code: 200
       when: expose_api_port_8000 | bool
 
+    - name: Audit systemd security exposure score for inventaire-api
+      ansible.builtin.shell:
+        executable: /bin/sh
+        cmd: |
+          set -eu
+          if command -v systemd-analyze >/dev/null 2>&1; then
+            systemd-analyze --no-pager security inventaire-api.service | tail -n 1
+          else
+            echo "systemd-analyze not available"
+          fi
+      register: systemd_security_score
+      changed_when: false
+      failed_when: false
+
+    - name: Print systemd security exposure score
+      ansible.builtin.debug:
+        msg: "SYSTEMD_SECURITY_SCORE={{ systemd_security_score.stdout | trim | default('unavailable', true) }}"
+
     - name: Print verified deployment endpoints
       ansible.builtin.debug:
         msg:
