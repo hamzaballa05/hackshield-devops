@@ -10,6 +10,17 @@ variable "team" {
   default     = "equipe-hssasbi"
 }
 
+variable "environment" {
+  type        = string
+  description = "Deployment environment label (dev, staging, or prod)."
+  default     = "prod"
+
+  validation {
+    condition     = contains(["dev", "staging", "prod"], var.environment)
+    error_message = "environment must be one of: dev, staging, prod."
+  }
+}
+
 variable "app_name" {
   type        = string
   description = "Application slug used as resource naming prefix."

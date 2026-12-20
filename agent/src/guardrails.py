@@ -27,6 +27,19 @@ _GERMANY_WEST_CENTRAL_ALIASES = {
 
 _APP_SLUG_RE = re.compile(r"^[a-z][a-z0-9-]{2,23}$")
 _TEAM_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,39}$")
+_ENV_ALIASES = {
+    "dev": "dev",
+    "development": "dev",
+    "developpement": "dev",
+    "staging": "staging",
+    "stage": "staging",
+    "preprod": "staging",
+    "pre-prod": "staging",
+    "recette": "staging",
+    "prod": "prod",
+    "production": "prod",
+}
+MAX_TTL_HOURS = 72
 
 
 def _strip_accents(value: str) -> str:
@@ -46,6 +59,7 @@ def contains_security_hazard(raw_ticket_text: str, extraction: LLMExtraction) ->
         ("app_name", extraction.app_name),
         ("region", extraction.region),
         ("team", extraction.team),
+        ("environment", extraction.environment),
     ):
         if val and _SHELL_HAZARD_RE.search(val):
             return f"Caracteres non autorises detectes dans le parametre '{field_name}'."
@@ -87,6 +101,29 @@ def slugify_team(raw_team: str | None) -> str | None:
     if len(slug) > 40:
         slug = slug[:40].rstrip("-_")
     return slug if _TEAM_SLUG_RE.match(slug) else None
+
+
+def normalize_environment(raw_env: str | None) -> str | None:
+    if raw_env is None or not str(raw_env).strip():
+        return "prod"
+    cleaned = _strip_accents(str(raw_env)).strip().lower()
+    return _ENV_ALIASES.get(cleaned)
+
+
+def validate_ttl_hours(raw_ttl: int | float | str | None) -> tuple[int | None, str | None]:
+    if raw_ttl is None or (isinstance(raw_ttl, str) and not raw_ttl.strip()):
+        return None, None
+    if isinstance(raw_ttl, bool):
+        return None, "Valeur ttl_hours invalide (entier entre 1 et 72 attendu)."
+    try:
+        if isinstance(raw_ttl, float) and not raw_ttl.is_integer():
+            return None, "Valeur ttl_hours invalide (entier entre 1 et 72 attendu)."
+        ttl = int(raw_ttl)
+    except (TypeError, ValueError):
+        return None, f"Valeur ttl_hours invalide ('{raw_ttl}', entier entre 1 et {MAX_TTL_HOURS} attendu)."
+    if ttl < 1 or ttl > MAX_TTL_HOURS:
+        return None, f"ttl_hours hors limite ({ttl}). Valeur autorisee : entre 1 et {MAX_TTL_HOURS} heures."
+    return ttl, None
 
 
 def format_missing_fields_comment(missing_fields: list[str], custom_hint: str | None = None) -> str:
@@ -189,10 +226,31 @@ def evaluate_extraction(
             reason_fr=f"Nom d'equipe invalide ('{extraction.team}').",
         )
 
+    norm_env = normalize_environment(extraction.environment)
+    if not norm_env:
+        return GuardrailDecision(
+            status="rejected",
+            action="none",
+            reason_fr=(
+                f"Environnement invalide ('{extraction.environment}'). "
+                "Valeurs autorisees : dev, staging, prod."
+            ),
+        )
+
+    ttl_hours, ttl_err = validate_ttl_hours(extraction.ttl_hours)
+    if ttl_err:
+        return GuardrailDecision(
+            status="rejected",
+            action="none",
+            reason_fr=ttl_err,
+        )
+
     return GuardrailDecision(
         status="valid",
         action="deploy",
         app_name=app_slug,
         region=norm_region,
         team=team_slug,
+        environment=norm_env,  # type: ignore[arg-type]
+        ttl_hours=ttl_hours,
     )

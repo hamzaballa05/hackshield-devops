@@ -8,11 +8,12 @@ locals {
   prefix   = var.app_name
 
   tags = {
-    equipe    = var.team
-    evenement = "hackshield"
-    numero    = "08"
-    app       = var.app_name
-    managedby = "terraform"
+    equipe      = var.team
+    evenement   = "hackshield"
+    numero      = "08"
+    app         = var.app_name
+    environment = var.environment
+    managedby   = "terraform"
   }
 }
 

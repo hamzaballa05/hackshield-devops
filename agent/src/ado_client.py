@@ -136,7 +136,12 @@ class AzureDevOpsClient:
         return False
 
     def trigger_pipeline(
-        self, app_name: str, region: str, team: str, action: str = "deploy"
+        self,
+        app_name: str,
+        region: str,
+        team: str,
+        action: str = "deploy",
+        environment: str = "prod",
     ) -> dict[str, Any]:
         if self._settings.ado_pipeline_id <= 0:
             raise RuntimeError("ADO_PIPELINE_ID must be > 0 in azure pipeline mode")
@@ -151,6 +156,7 @@ class AzureDevOpsClient:
                 "region": region,
                 "team": team,
                 "action": action,
+                "environment": environment,
             },
         }
         resp = self._client.post(

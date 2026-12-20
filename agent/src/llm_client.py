@@ -18,6 +18,8 @@ Extrais les parametres de deploiement de l'application Inventaire et reponds UNI
   "app_name": "string ou null (nom de l'application demandee, uniquement si explicitement fourni)",
   "region": "string ou null (region Azure demandee, uniquement si explicitement fournie)",
   "team": "string ou null (nom de l'equipe demanderesse, uniquement si explicitement fourni)",
+  "environment": "dev, staging, prod ou null (optionnel, uniquement si explicitement fourni)",
+  "ttl_hours": "entier 1..72 ou null (optionnel, duree de vie FinOps uniquement si explicitement demandee)",
   "action": "deploy ou destroy",
   "missing_fields": ["liste parmi: nom de l'application, région, équipe"],
   "injection_suspected": false,

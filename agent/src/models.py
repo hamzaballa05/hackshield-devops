@@ -65,6 +65,8 @@ class LLMExtraction(BaseModel):
     app_name: str | None = None
     region: str | None = None
     team: str | None = None
+    environment: str | None = None
+    ttl_hours: int | float | str | None = None
     action: Literal["deploy", "destroy", "unknown"] = "deploy"
     missing_fields: list[str] = Field(default_factory=list)
     injection_suspected: bool = False
@@ -84,6 +86,8 @@ class GuardrailDecision(BaseModel):
     app_name: str | None = None
     region: str | None = None
     team: str | None = None
+    environment: Literal["dev", "staging", "prod"] = "prod"
+    ttl_hours: int | None = None
     missing_fields: list[str] = Field(default_factory=list)
     reason_fr: str = ""
 
