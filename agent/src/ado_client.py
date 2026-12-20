@@ -163,13 +163,28 @@ class AzureDevOpsClient:
         resp.raise_for_status()
         return resp.json()
 
+    def fetch_deploy_output_artifact(self, run_id: int) -> dict[str, Any] | None:
+        return self._try_build_artifact_zip(run_id) or self._try_pipeline_signed_artifact(run_id)
+
+    def fetch_rollback_info(self, run_id: int) -> dict[str, Any] | None:
+        parsed = self.fetch_deploy_output_artifact(run_id)
+        if isinstance(parsed, dict) and str(parsed.get("status", "")).lower() == "rolled_back":
+            return parsed
+        return None
+
     def fetch_deploy_output(self, run_id: int, app_name: str) -> DeployOutput:
-        parsed = self._try_build_artifact_zip(run_id) or self._try_pipeline_signed_artifact(run_id)
+        parsed = self.fetch_deploy_output_artifact(run_id)
         if parsed:
+            status = str(parsed.get("status", "success")).lower()
+            if status == "rolled_back":
+                reason = str(parsed.get("reason") or "auto-rollback triggered after apply")
+                raise RuntimeError(f"Deployment for '{app_name}' was rolled back: {reason}")
+            if status != "success":
+                raise RuntimeError(f"Deployment for '{app_name}' reported non-success status '{status}'")
             front = str(parsed["front_url"]).rstrip("/")
             api = str(parsed["api_url"]).rstrip("/")
             return DeployOutput(
-                status=str(parsed.get("status", "success")),
+                status=status,
                 app_name=str(parsed.get("app_name", app_name)),
                 public_ip=str(parsed.get("public_ip", "")),
                 front_url=front,

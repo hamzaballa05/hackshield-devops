@@ -164,3 +164,102 @@ def test_ado_add_comment_renders_html_line_breaks_and_escapes_text():
 
     ado.add_comment(4, "Check <tag> & line 2\nline 3")
     assert sent_payloads[1]["text"] == "Check &lt;tag&gt; &amp; line 2<br>line 3"
+
+
+def test_ado_trigger_pipeline_never_sends_fault_injection():
+    sent_payloads = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent_payloads.append(json.loads(request.content.decode("utf-8")))
+        return httpx.Response(200, json={"id": 401, "_links": {"web": {"href": "https://ado/run/401"}}})
+
+    settings = AgentSettings(ado_pat="dummy", ado_pipeline_id=6, ado_pipeline_branch="main")
+    ado = AzureDevOpsClient(settings, http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+    run = ado.trigger_pipeline(app_name="inv-safe", region="germanywestcentral", team="equipe-hssasbi")
+    assert run["id"] == 401
+    params = sent_payloads[0]["templateParameters"]
+    assert set(params.keys()) == {"app_name", "region", "team", "action"}
+    assert "fault_injection" not in params
+
+
+def test_ado_and_runner_handle_rolled_back_artifact_without_urls():
+    import pytest
+    from agent.src.pipeline_runner import AzurePipelineRunner, PipelineExecutionError
+
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as zf:
+        zf.writestr(
+            "deploy-output/deploy-output.json",
+            json.dumps(
+                {
+                    "status": "rolled_back",
+                    "app_name": "inv-rb",
+                    "reason": "Deployment failed after Terraform apply; resources destroyed.",
+                }
+            ),
+        )
+    zip_bytes = buf.getvalue()
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if url.endswith("/pipelines/6/runs?api-version=7.1"):
+            return httpx.Response(200, json={"id": 303, "_links": {"web": {"href": "https://ado/run/303"}}})
+        if "/pipelines/6/runs/303?api-version=7.1" in url:
+            return httpx.Response(200, json={"id": 303, "state": "completed", "result": "failed"})
+        if "/builds/303/artifacts" in url:
+            return httpx.Response(
+                200, json={"resource": {"downloadUrl": "https://ado.test/dl/303.zip"}}
+            )
+        if url == "https://ado.test/dl/303.zip":
+            return httpx.Response(200, content=zip_bytes)
+        return httpx.Response(404)
+
+    settings = AgentSettings(ado_pat="dummy", ado_pipeline_id=6, ado_pipeline_branch="main")
+    ado = AzureDevOpsClient(settings, http_client=httpx.Client(transport=httpx.MockTransport(handler)))
+
+    rb = ado.fetch_rollback_info(303)
+    assert rb is not None
+    assert rb["status"] == "rolled_back"
+
+    with pytest.raises(RuntimeError, match="rolled back"):
+        ado.fetch_deploy_output(303, "inv-rb")
+
+    runner = AzurePipelineRunner(settings, ado, sleep_fn=lambda _: None)
+    with pytest.raises(PipelineExecutionError) as exc_info:
+        runner.run_deploy("inv-rb", "germanywestcentral", "equipe-hssasbi")
+    assert exc_info.value.rolled_back is True
+    assert exc_info.value.run_id == 303
+    assert "auto-rollback" in str(exc_info.value)
+
+
+def test_pipeline_yaml_auto_rollback_structure_and_guards():
+    from pathlib import Path
+    import re
+
+    pipeline_path = Path(__file__).resolve().parents[2] / "azure-pipelines.yml"
+    raw_text = pipeline_path.read_text(encoding="utf-8")
+
+    assert re.search(
+        r"-\s+name:\s+fault_injection\s*\n\s+type:\s+boolean\s*\n\s+default:\s+false",
+        raw_text,
+    )
+    assert "##vso[task.setvariable variable=TF_APPLIED]true" in raw_text
+    assert (
+        "condition: and(failed(), eq(variables['TF_APPLIED'], 'true'), eq('${{ parameters.action }}', 'deploy'))"
+        in raw_text
+    )
+    assert '"status": "rolled_back"' in raw_text
+    assert 'rm -rf "$(keyDir)"' in raw_text
+    assert "condition: always()" in raw_text
+
+    # Isolate the Auto-rollback step block and ensure it runs terraform destroy without emitting URLs
+    rb_match = re.search(
+        r'Auto-rollback triggered.*?(?=displayName:\s*"4a - Auto-rollback)',
+        raw_text,
+        re.DOTALL,
+    )
+    assert rb_match is not None
+    rollback_script = rb_match.group(0)
+    assert "terraform destroy" in rollback_script
+    assert "FRONT_URL=" not in rollback_script
+    assert "API_URL=" not in rollback_script

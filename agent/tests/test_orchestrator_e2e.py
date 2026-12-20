@@ -311,3 +311,47 @@ def test_pipeline_failure_records_failed_state_without_infinite_retry(tmp_path: 
     assert orch.poll_once() == 0
     assert llm.calls == 1
     db.close()
+
+
+def test_pipeline_rollback_posts_failure_without_urls_and_frees_quota(tmp_path: Path):
+    import json
+
+    class RollbackRunner(FakeRunner):
+        def run_deploy(self, app_name: str, region: str, team: str) -> DeployOutput:
+            raise PipelineExecutionError(
+                "Pipeline run #77 echoue puis annule (auto-rollback execute, 2 vCPU liberes).",
+                run_id=77,
+                run_url="https://ado/run/77",
+                rolled_back=True,
+            )
+
+    ado = FakeADO()
+    ado.add_ticket(61, "RollbackApp", "app=inv-rb region=germanywestcentral team=ops")
+    llm = ScriptedLLM(
+        lambda _: LLMExtraction(app_name="inv-rb", region="germanywestcentral", team="ops")
+    )
+    runner = RollbackRunner()
+    orch, db = _make_orchestrator(tmp_path, ado, llm, runner)
+
+    assert orch.poll_once() == 1
+    assert db.get_ticket(61)["status"] == "rolled_back"
+    assert db.list_active_deployments() == []
+
+    all_comments = "\n".join(c["text"] for c in ado.tickets[61]["comments"])
+    assert "auto-rollback" in all_comments
+    assert "https://ado/run/77" in all_comments
+    assert "FRONT_URL=" not in all_comments
+    assert "API_URL=" not in all_comments
+
+    audit_lines = [
+        json.loads(line)
+        for line in (tmp_path / "audit.jsonl").read_text(encoding="utf-8").splitlines()
+    ]
+    rb_events = [e for e in audit_lines if e["event"] == "pipeline_rolled_back"]
+    assert len(rb_events) == 1
+    assert rb_events[0]["rolled_back"] is True
+
+    # Next poll skips cleanly (0 extra LLM calls)
+    assert orch.poll_once() == 0
+    assert llm.calls == 1
+    db.close()

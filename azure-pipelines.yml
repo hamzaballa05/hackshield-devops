@@ -13,6 +13,9 @@ parameters:
     values:
       - deploy
       - destroy
+  - name: fault_injection
+    type: boolean
+    default: false
 
 trigger: none
 pr: none
@@ -131,6 +134,8 @@ steps:
 
           # Apply ONLY the exact plan that passed the policies.
           terraform apply -input=false tfplan
+          rm -f tfplan
+          echo "##vso[task.setvariable variable=TF_APPLIED]true"
 
           PUBLIC_IP=$(terraform output -raw public_ip)
           FRONT_URL=$(terraform output -raw front_url | sed 's:/*$::')
@@ -162,6 +167,13 @@ steps:
         env:
           DB_PWD: $(DB_PWD)
 
+      - ${{ if eq(parameters.fault_injection, true) }}:
+          - bash: |
+              set -euo pipefail
+              echo "##vso[task.logissue type=error]Fault injection active: simulating post-Ansible smoke test failure."
+              exit 1
+            displayName: "4a - Fault injection (test-only rollback trigger)"
+
       - bash: |
           set -euo pipefail
           OUT="$(Build.ArtifactStagingDirectory)/deploy-output"
@@ -183,6 +195,40 @@ steps:
       - publish: $(Build.ArtifactStagingDirectory)/deploy-output
         artifact: deploy-output
         displayName: "4a - Publish deploy-output artifact"
+
+      - bash: |
+          set -euo pipefail
+          echo "Auto-rollback triggered for app=${{ parameters.app_name }} (post-apply failure)."
+          cd infra
+          terraform destroy -input=false -auto-approve \
+            -var "app_name=${{ parameters.app_name }}" \
+            -var "team=${{ parameters.team }}" \
+            -var "ssh_public_key=$(cat $(keyDir)/id_inventaire.pub)"
+
+          OUT="$(Build.ArtifactStagingDirectory)/deploy-output"
+          mkdir -p "$OUT"
+          cat > "$OUT/deploy-output.json" <<EOF
+          {
+            "status": "rolled_back",
+            "app_name": "${{ parameters.app_name }}",
+            "reason": "Deployment failed after Terraform apply; resources for ${{ parameters.app_name }} were destroyed to free 2 vCPU."
+          }
+          EOF
+          cat "$OUT/deploy-output.json"
+          echo "##vso[task.setvariable variable=ROLLBACK_DONE]true"
+          echo "Auto-rollback completed for app=${{ parameters.app_name }}."
+        displayName: "4a - Auto-rollback (targeted terraform destroy)"
+        condition: and(failed(), eq(variables['TF_APPLIED'], 'true'), eq('${{ parameters.action }}', 'deploy'))
+        env:
+          ARM_CLIENT_ID: $(ARM_CLIENT_ID)
+          ARM_CLIENT_SECRET: $(ARM_CLIENT_SECRET)
+          ARM_TENANT_ID: $(ARM_TENANT_ID)
+          ARM_SUBSCRIPTION_ID: $(ARM_SUBSCRIPTION_ID)
+
+      - publish: $(Build.ArtifactStagingDirectory)/deploy-output
+        artifact: deploy-output
+        displayName: "4a - Publish rollback deploy-output artifact"
+        condition: and(failed(), eq(variables['TF_APPLIED'], 'true'), eq(variables['ROLLBACK_DONE'], 'true'), eq('${{ parameters.action }}', 'deploy'))
 
   - ${{ if eq(parameters.action, 'destroy') }}:
       - bash: |

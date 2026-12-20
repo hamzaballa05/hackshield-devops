@@ -8,10 +8,17 @@ from .models import DeployOutput
 
 
 class PipelineExecutionError(RuntimeError):
-    def __init__(self, message: str, run_id: int | None = None, run_url: str | None = None) -> None:
+    def __init__(
+        self,
+        message: str,
+        run_id: int | None = None,
+        run_url: str | None = None,
+        rolled_back: bool = False,
+    ) -> None:
         super().__init__(message)
         self.run_id = run_id
         self.run_url = run_url
+        self.rolled_back = rolled_back
 
 
 class PipelineRunner(Protocol):
@@ -95,6 +102,20 @@ class AzurePipelineRunner:
                 result = str(status_data.get("result") or "").lower()
                 if result == "succeeded":
                     return run_id, run_url
+                rollback_info = None
+                if action == "deploy":
+                    try:
+                        rollback_info = self._ado.fetch_rollback_info(run_id)
+                    except Exception:
+                        rollback_info = None
+                if rollback_info:
+                    reason = str(rollback_info.get("reason") or "post-apply failure")
+                    raise PipelineExecutionError(
+                        f"Pipeline run #{run_id} echoue puis annule (auto-rollback execute, 2 vCPU liberes). Motif : {reason}",
+                        run_id=run_id,
+                        run_url=run_url,
+                        rolled_back=True,
+                    )
                 raise PipelineExecutionError(
                     f"Pipeline run #{run_id} echoue (result={result or 'unknown'}).",
                     run_id=run_id,
