@@ -34,6 +34,8 @@ def is_bot_comment_text(raw_text: str) -> bool:
 class TicketComment(BaseModel):
     id: int
     author: str = ""
+    # Unique identity (e-mail / uniqueName). Display names are not unique, never authorize on them.
+    author_id: str = ""
     text: str
 
 

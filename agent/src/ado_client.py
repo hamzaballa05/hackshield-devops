@@ -88,7 +88,12 @@ class AzureDevOpsClient:
                 plain = html_to_plain_text(raw_text)
                 if plain:
                     author = (c.get("createdBy") or {}).get("displayName") or ""
-                    human_comments.append(TicketComment(id=cid, author=author, text=plain))
+                    # An edited comment carries the identity of whoever wrote its current text.
+                    writer = c.get("modifiedBy") or c.get("createdBy") or {}
+                    author_id = str(writer.get("uniqueName") or "")
+                    human_comments.append(
+                        TicketComment(id=cid, author=author, author_id=author_id, text=plain)
+                    )
 
         return TicketSnapshot(
             work_item_id=work_item_id,

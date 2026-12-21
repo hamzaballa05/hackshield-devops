@@ -56,6 +56,7 @@ def _make_orch(
         state_db_path=tmp_path / "state.db",
         audit_log_path=audit_path,
         pipeline_retry_delay_sec=0,
+        destroy_allowed_authors=["*"],
     )
     db = StateDB(settings.state_db_path)
     audit = AuditLogger(audit_path)

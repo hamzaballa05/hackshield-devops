@@ -50,8 +50,12 @@ variable "expose_api_port_8000" {
 
 variable "ssh_allowed_cidr" {
   type        = string
-  description = "Source IPv4 CIDR allowed for inbound SSH (port 22), e.g. runner_ip/32."
-  default     = "0.0.0.0/0"
+  description = "Source IPv4 CIDR allowed for inbound SSH (port 22), e.g. runner_ip/32. Required: no open default."
+
+  validation {
+    condition     = !endswith(var.ssh_allowed_cidr, "/0")
+    error_message = "ssh_allowed_cidr must not open SSH to the whole Internet (/0)."
+  }
 
   validation {
     condition     = can(cidrhost(var.ssh_allowed_cidr, 0)) && can(regex("^([0-9]{1,3}\\.){3}[0-9]{1,3}/([0-9]|[12][0-9]|3[0-2])$", var.ssh_allowed_cidr))

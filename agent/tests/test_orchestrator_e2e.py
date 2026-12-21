@@ -135,6 +135,7 @@ def _make_orchestrator(
         max_llm_calls_per_ticket=max_calls,
         state_db_path=tmp_path / "state.db",
         audit_log_path=tmp_path / "audit.jsonl",
+        destroy_allowed_authors=["*"],
     )
     db = StateDB(settings.state_db_path)
     audit = AuditLogger(settings.audit_log_path)

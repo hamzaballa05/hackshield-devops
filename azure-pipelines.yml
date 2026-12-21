@@ -195,6 +195,11 @@ steps:
           terraform show -json tfplan > tfplan.json
           echo "== conftest (OPA policies on the Terraform plan) =="
           conftest test tfplan.json --policy policy --no-color
+
+          # A redeploy must never arm the rollback: it would destroy a live app and its data.
+          # Only a plan that creates the VM from scratch is safe to roll back.
+          APP_PREEXISTS=$(python3 -c 'import json, sys; rc = json.load(open(sys.argv[1])).get("resource_changes", []); print("false" if [r["change"]["actions"] for r in rc if r["type"] == "azurerm_linux_virtual_machine"] == [["create"]] else "true")' tfplan.json)
+          echo "Existing application: $APP_PREEXISTS"
           rm -f tfplan.json
 
           # Apply ONLY the exact plan that passed the policies.
@@ -203,14 +208,20 @@ steps:
           # auto-rollback cleans them up instead of leaving orphans in the resource group.
           if ! terraform apply -input=false tfplan; then
             rm -f tfplan
-            if terraform state list 2>/dev/null | grep -q .; then
+            if [ "$APP_PREEXISTS" = "true" ]; then
+              echo "##vso[task.logissue type=warning]Redeploy failed on an existing app: no rollback, check it manually."
+            elif terraform state list 2>/dev/null | grep -q .; then
               echo "Partial apply detected: resources recorded in the state, auto-rollback will clean them."
               echo "##vso[task.setvariable variable=TF_APPLIED]true"
             fi
             exit 1
           fi
           rm -f tfplan
-          echo "##vso[task.setvariable variable=TF_APPLIED]true"
+          if [ "$APP_PREEXISTS" = "true" ]; then
+            echo "Existing app updated: auto-rollback stays disarmed for this run."
+          else
+            echo "##vso[task.setvariable variable=TF_APPLIED]true"
+          fi
 
           PUBLIC_IP=$(terraform output -raw public_ip)
           FRONT_URL=$(terraform output -raw front_url | sed 's:/*$::')

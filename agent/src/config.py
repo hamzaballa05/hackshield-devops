@@ -53,10 +53,18 @@ class AgentSettings(BaseModel):
     auto_evict_override_blocked: bool = Field(default=False)
     max_llm_calls_per_ticket: int = Field(default=5, ge=1)
     update_ticket_state: bool = Field(default=True)
+    # Identities (uniqueName) allowed to destroy an app. Empty = nobody, "*" = anyone.
+    destroy_allowed_authors: list[str] = Field(default_factory=list)
 
     state_db_path: Path = Field(default=Path("agent/data/agent_state.db"))
     audit_log_path: Path = Field(default=Path("agent/data/audit.jsonl"))
     loaded_env_file: Path | None = Field(default=None)
+
+    def can_destroy(self, author_id: str | None) -> bool:
+        allowed = {a.strip().lower() for a in self.destroy_allowed_authors if a.strip()}
+        if "*" in allowed:
+            return True
+        return bool(author_id) and author_id.strip().lower() in allowed
 
     @classmethod
     def from_env(cls, env_file: str | Path | None = None) -> "AgentSettings":
@@ -111,6 +119,9 @@ class AgentSettings(BaseModel):
             auto_evict_override_blocked=evict_blocked,
             max_llm_calls_per_ticket=int(os.getenv("MAX_LLM_CALLS_PER_TICKET", "5")),
             update_ticket_state=_parse_bool(os.getenv("UPDATE_TICKET_STATE"), True),
+            destroy_allowed_authors=[
+                a.strip() for a in os.getenv("DESTROY_ALLOWED_AUTHORS", "").split(",") if a.strip()
+            ],
             state_db_path=Path(os.getenv("STATE_DB_PATH", "agent/data/agent_state.db")),
             audit_log_path=Path(os.getenv("AUDIT_LOG_PATH", "agent/data/audit.jsonl")),
             loaded_env_file=loaded_env_path,

@@ -160,7 +160,8 @@ def test_variables_tf_validates_ssh_allowed_cidr():
     match = re.search(r'variable "ssh_allowed_cidr"\s*\{(.*?)\n\}', tf, re.DOTALL)
     assert match is not None
     block = match.group(1)
-    assert 'default     = "*"' not in block
+    assert not re.search(r"^\s*default\s*=", block, re.MULTILINE), "SSH source must be explicit"
+    assert 'endswith(var.ssh_allowed_cidr, "/0")' in block
     assert "validation {" in block
     assert "cidrhost(var.ssh_allowed_cidr, 0)" in block
     assert "error_message" in block

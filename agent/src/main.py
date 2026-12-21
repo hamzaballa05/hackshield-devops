@@ -423,6 +423,7 @@ class TicketOrchestrator:
             self._settings.allowed_region,
             self._settings.ado_project,
             author=cmd.author,
+            author_id=cmd.author_id,
         )
 
     def _handle_destroy(
@@ -433,9 +434,30 @@ class TicketOrchestrator:
         region: str,
         team: str,
         author: str | None = None,
+        author_id: str | None = None,
     ) -> bool:
-        # Single authorization point for both destroy paths (ChatOps and LLM free text):
-        # only an app currently active in the agent state can be destroyed. Resources the
+        # Single authorization point for both destroy paths (ChatOps and LLM free text).
+        # 1) The requester must be allowlisted. Free text has no author_id: the LLM reads the
+        #    whole ticket, so the request cannot be attributed to the last commenter.
+        if not self._settings.can_destroy(author_id):
+            self._post_bot_comment(
+                work_item_id,
+                format_rejection_comment(
+                    f"Suppression de '{app_name}' non autorisee. Une personne autorisee "
+                    "(DESTROY_ALLOWED_AUTHORS) doit ecrire la commande /destroy en commentaire."
+                ),
+            )
+            self._db.upsert_ticket(work_item_id, current_hash, status="rejected")
+            self._audit.log(
+                "destroy_refused",
+                work_item_id=work_item_id,
+                app_name=app_name,
+                author=author,
+                reason="author_not_allowed",
+            )
+            return True
+
+        # 2) Only an app currently active in the agent state can be destroyed. Resources the
         # agent did not deploy (manual VMs, unknown or already destroyed apps) are refused.
         deployment = next(
             (d for d in self._db.list_active_deployments() if d["app_name"] == app_name),
@@ -531,6 +553,9 @@ class TicketOrchestrator:
                 break
             except PipelineExecutionError as exc:
                 safe_error = redact_text(str(exc), self._secrets)
+                if exc.rolled_back:
+                    # The rollback destroyed the whole stack: free the quota slot if one was held.
+                    self._db.mark_destroyed(app_name)
                 if attempt < max_retries:
                     log.warning(
                         "Pipeline attempt %s/%s failed for ticket #%s (%s): %s. Scheduling retry.",
@@ -568,9 +593,22 @@ class TicketOrchestrator:
             )
             if not ok:
                 safe_detail = redact_text(hc_detail, self._secrets)
+                # The VM exists and uses 2 vCPU: record it, so that quota, TTL and /destroy see it.
+                self._db.mark_deployed(
+                    app_name=output.app_name,
+                    work_item_id=work_item_id,
+                    public_ip=output.public_ip,
+                    front_url=output.front_url,
+                    api_url=output.api_url,
+                    environment=environment,
+                    ttl_hours=ttl_hours,
+                )
                 msg = (
                     f"{BOT_MARKER} Le pipeline s'est termine mais la verification HTTP a echoue : "
-                    f"{safe_detail}"
+                    f"{safe_detail}\n"
+                    f"La VM de '{output.app_name}' existe et occupe 2 vCPU. "
+                    f"Commentez '/health {output.app_name}' pour la reverifier "
+                    f"ou '/destroy {output.app_name}' pour la supprimer."
                 )
                 self._post_bot_comment(work_item_id, msg)
                 self._db.upsert_ticket(

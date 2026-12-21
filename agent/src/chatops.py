@@ -16,9 +16,13 @@ class ChatOpsCommand:
     arg: str | None = None
     raw_line: str = ""
     author: str | None = None
+    # Only set for commands typed in a comment: the author of a title or description is not reliable.
+    author_id: str | None = None
 
 
-def _extract_command_from_text(text: str, author: str | None = None) -> ChatOpsCommand | None:
+def _extract_command_from_text(
+    text: str, author: str | None = None, author_id: str | None = None
+) -> ChatOpsCommand | None:
     if not text:
         return None
     for line in text.replace("\r\n", "\n").split("\n"):
@@ -31,6 +35,7 @@ def _extract_command_from_text(text: str, author: str | None = None) -> ChatOpsC
                 arg=raw_arg,
                 raw_line=line.strip(),
                 author=author,
+                author_id=author_id,
             )
     return None
 
@@ -39,7 +44,9 @@ def parse_chatops_command(snapshot: TicketSnapshot) -> ChatOpsCommand | None:
     if snapshot.human_comments:
         ordered = sorted(snapshot.human_comments, key=lambda c: c.id)
         last = ordered[-1]
-        return _extract_command_from_text(last.text, author=last.author or None)
+        return _extract_command_from_text(
+            last.text, author=last.author or None, author_id=last.author_id or None
+        )
 
     for source in (snapshot.description, snapshot.title):
         cmd = _extract_command_from_text(source)
@@ -63,7 +70,7 @@ def format_help_comment(allowed_region: str = "germanywestcentral") -> str:
             "Commandes ChatOps instantanees (0 token) :",
             "- /status : quota vCPU, VMs actives, FinOps et integrite audit SHA-256",
             "- /health <app> : sonde HTTP / et /health d'une app deployee",
-            "- /destroy <app> : supprime les ressources Azure d'une app (libere 2 vCPU)",
+            "- /destroy <app> : supprime les ressources Azure d'une app (en commentaire, auteurs autorises uniquement)",
             "- /help : affiche cette aide",
         ]
     )
