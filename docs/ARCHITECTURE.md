@@ -1,6 +1,6 @@
 # Architecture - Inventaire Autonomous DevOps Chain
 
-Team `equipe-hssasbi` (Hamza BALLA, Youssef FATIMI).
+Team `equipe-hssasbi`.
 
 ## Overview
 
