@@ -1,0 +1,5 @@
+# Everything needed to run ci/security_gate.sh and the test suites.
+-r agent/requirements.txt
+-r backend/requirements-dev.txt
+-r dashboard/requirements.txt
+ansible-core>=2.17,<3.0

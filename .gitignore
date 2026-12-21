@@ -31,3 +31,8 @@ agent/data/
 
 # === Rapports : local uniquement, jamais poussés ===
 docs/RAPPORT-PHASE1.md
+docs/GUIDE-PROJET.md
+docs/AUDIT-FINAL.md
+docs/DOSSIER-RAPPORT.md
+docs/captures/
+.vscode/
