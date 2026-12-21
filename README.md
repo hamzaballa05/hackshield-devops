@@ -125,12 +125,3 @@ Le pipeline attend ces variables dans sa définition (jamais dans le dépôt) : 
   il faut les adapter pour les réutiliser ailleurs.
 - Les correctifs ajoutés après la soutenance (rollback, `/destroy`, état des VM, CIDR SSH obligatoire) sont
   couverts par des tests, mais n'ont pas été rejoués sur Azure.
-
-## Équipe et crédits
-
-- **Youssef FATIMI** : agent, Ansible, tableau de bord et durcissement SSH.
-- **Hamza BALLA** : infrastructure Terraform, pipeline et gate de sécurité.
-- **Application Inventaire** (`backend/`, `frontend/`) : fournie par les organisateurs du hackathon
-  (commit initial de Nizar Seffar).
-
-Aucune licence n'est accordée pour le moment : le code est publié pour consultation.
