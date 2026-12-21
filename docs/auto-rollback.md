@@ -1,6 +1,6 @@
 # Targeted Auto-Rollback (Phase 2 - Feature 2/8)
 
-Automatic, single-app cleanup in `azure-pipelines.yml` when a deployment fails after Terraform has already provisioned Azure resources (for example, during Ansible configuration or CRUD smoke tests).
+Automatic, single-app cleanup in `azure-pipelines.yml` when the first deployment of an application fails after Terraform has already provisioned Azure resources (for example, during Ansible configuration or CRUD smoke tests).
 
 ## 1. Objective and FinOps Impact
 
@@ -18,7 +18,7 @@ Targeted auto-rollback solves this automatically:
 A naive `condition: failed()` rollback step is dangerous: if Step 0a (`ci/security_gate.sh`) or Step 3b (`conftest` OPA check) fails on an already-running application, a blind rollback would destroy a healthy live VM.
 
 To prevent this:
-1. Step `3b/4a` sets `TF_APPLIED=true` (`##vso[task.setvariable variable=TF_APPLIED]true`) immediately after `terraform apply -input=false tfplan` succeeds. If `apply` itself fails part-way (for example a transient network reset while creating the NIC), the step also sets `TF_APPLIED=true`, but only when `terraform state list` shows resources already recorded for this app, so the rollback removes the partial stack instead of leaving orphans. A failure before anything is created (empty state) never arms the rollback.
+1. Step `3b/4a` sets `TF_APPLIED=true` (`##vso[task.setvariable variable=TF_APPLIED]true`) after `terraform apply -input=false tfplan` succeeds, but only if the plan creates the VM from scratch (`APP_PREEXISTS=false`). If `apply` itself fails part-way (for example a transient network reset while creating the NIC), the step also sets `TF_APPLIED=true`, but only when `terraform state list` shows resources already recorded for this app, so the rollback removes the partial stack instead of leaving orphans. A failure before anything is created (empty state) never arms the rollback.
 2. The rollback step runs strictly under:
    ```yaml
    condition: and(failed(), eq(variables['TF_APPLIED'], 'true'), eq('${{ parameters.action }}', 'deploy'))
@@ -26,6 +26,7 @@ To prevent this:
 3. Therefore, rollback is always **skipped** when:
    - Step 0a (CI security gate) fails before `az login`.
    - Step 3b (`conftest` OPA policy check) rejects the plan before `apply`.
+   - The application already existed: a failed redeploy leaves the VM and its database in place, and the ticket reports a plain failure.
    - `parameters.action` is `destroy`.
    - The deployment succeeds normally.
 
@@ -50,7 +51,7 @@ When rollback executes:
 - `azure-pipelines.yml` exposes a test-only boolean parameter `fault_injection` (default `false`) that intentionally fails right after Ansible to verify rollback without breaking production code.
 - `agent/src/ado_client.py` (`trigger_pipeline`) sends strictly `{app_name, region, team, action}` and never sends `fault_injection`.
 - When a deploy pipeline run finishes with `result=failed`, `AzurePipelineRunner` inspects `deploy-output.json` via `fetch_rollback_info(run_id)`. If `status == "rolled_back"`, it raises `PipelineExecutionError(..., rolled_back=True)`.
-- `TicketOrchestrator` records ticket status `rolled_back` (terminal for the same content hash, no infinite retries), keeps SQLite active VM count untouched, logs `pipeline_rolled_back` in `audit.jsonl`, and posts a failure explanation on Azure Boards without any `FRONT_URL` or `API_URL`.
+- `TicketOrchestrator` records ticket status `rolled_back` (terminal for the same content hash, no infinite retries), marks the application as destroyed in SQLite, logs `pipeline_rolled_back` in `audit.jsonl`, and posts a failure explanation on Azure Boards without any `FRONT_URL` or `API_URL`.
 
 ## 3. Verification Matrix
 

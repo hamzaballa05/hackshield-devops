@@ -22,8 +22,8 @@ Right after loading Key Vault secrets (Step 2), Step `2b - Resolve runner public
    - `terraform destroy` in `4b - Terraform destroy`
 
 ### Defense-in-Depth in Terraform and OPA (`conftest`)
-- **`infra/variables.tf`**: replaces default `"*"` with fallback `"0.0.0.0/0"` and enforces a `validation` block (`cidrhost` + IPv4 CIDR regex) that rejects wildcards (`"*"`, `"Internet"`) and malformed prefixes at variable evaluation time.
-- **`infra/policy/terraform.rego` (Rule 5)**: denies any `azurerm_network_security_group` plan change (`rc.change.after != null`) containing a security rule with `destination_port_range == "22"` and `source_address_prefix` in `{"*", "0.0.0.0/0", "Internet"}`. If a caller runs `terraform plan` without `-var "ssh_allowed_cidr=..."`, the fallback `0.0.0.0/0` is caught and blocked by `conftest` before `terraform apply`.
+- **`infra/variables.tf`**: has no default value (the source CIDR must be given explicitly), refuses any `/0` prefix, and enforces a `validation` block (`cidrhost` + IPv4 CIDR regex) that rejects wildcards (`"*"`, `"Internet"`) and malformed prefixes at variable evaluation time.
+- **`infra/policy/terraform.rego` (Rule 5)**: denies any `azurerm_network_security_group` plan change (`rc.change.after != null`) containing a security rule with `destination_port_range == "22"` and `source_address_prefix` in `{"*", "0.0.0.0/0", "Internet"}`.
 
 ## 2. E1 - `db_password` via `0600` JSON Var-File
 

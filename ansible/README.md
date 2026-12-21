@@ -5,14 +5,16 @@ Deploys PostgreSQL (localhost), FastAPI (`systemd`, 2 workers), and Nginx (`:80`
 ## Usage (from repo root)
 
 ```bash
-ANSIBLE_HOST_KEY_CHECKING=False ansible-playbook \
+# ansible_vars.json: {"db_password": "..."}, created with chmod 600, so the password never reaches the command line
+ANSIBLE_HOST_KEY_CHECKING=True ansible-playbook \
   -i "${PUBLIC_IP}," \
   -u azureuser \
   --private-key "${SSH_PRIVATE_KEY_PATH}" \
+  --ssh-common-args="-o StrictHostKeyChecking=accept-new" \
   ansible/site.yml \
   -e "app_name=${APP_NAME}" \
   -e "public_ip=${PUBLIC_IP}" \
-  -e "db_password=${DB_PASSWORD}" \
+  -e "@ansible_vars.json" \
   -e "expose_api_port_8000=false"
 ```
 

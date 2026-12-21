@@ -19,6 +19,8 @@ terraform init -reconfigure \
   -backend-config="container_name=tfstate" \
   -backend-config="key=apps/<app_name>.tfstate"
 
-terraform apply -var "app_name=<app_name>" -var "ssh_public_key=$(cat ~/.ssh/inventaire.pub)"
-terraform destroy -var "app_name=<app_name>" -var "ssh_public_key=$(cat ~/.ssh/inventaire.pub)"
+terraform apply -var "app_name=<app_name>" -var "ssh_public_key=$(cat ~/.ssh/inventaire.pub)" -var "ssh_allowed_cidr=<your_ip>/32"
+terraform destroy -var "app_name=<app_name>" -var "ssh_public_key=$(cat ~/.ssh/inventaire.pub)" -var "ssh_allowed_cidr=<your_ip>/32"
 ```
+
+`ssh_allowed_cidr` has no default and refuses `/0`, so SSH is never opened to the whole Internet by mistake.
