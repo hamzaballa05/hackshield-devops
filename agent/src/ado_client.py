@@ -182,9 +182,12 @@ class AzureDevOpsClient:
         return self._try_build_artifact_zip(run_id) or self._try_pipeline_signed_artifact(run_id)
 
     def fetch_rollback_info(self, run_id: int) -> dict[str, Any] | None:
+        """Return the rollback report of a failed run: `rolled_back` or `rollback_failed`."""
         parsed = self.fetch_deploy_output_artifact(run_id)
-        if isinstance(parsed, dict) and str(parsed.get("status", "")).lower() == "rolled_back":
-            return parsed
+        if isinstance(parsed, dict):
+            status = str(parsed.get("status", "")).lower()
+            if status in {"rolled_back", "rollback_failed"}:
+                return {**parsed, "status": status}
         return None
 
     def fetch_deploy_output(self, run_id: int, app_name: str) -> DeployOutput:

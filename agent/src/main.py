@@ -355,6 +355,23 @@ class TicketOrchestrator:
                 )
                 return True
 
+            if not (dep["front_url"] and dep["api_url"]):
+                self._post_bot_comment(
+                    work_item_id,
+                    f"{BOT_MARKER} L'adresse de '{app_slug}' est inconnue : son dernier deploiement n'a pas "
+                    f"ete confirme. Commentez '/destroy {app_slug}' pour liberer ses ressources.",
+                )
+                self._db.upsert_ticket(work_item_id, current_hash, status=preserved_status)
+                self._audit.log(
+                    "chatops_executed",
+                    work_item_id=work_item_id,
+                    command="health",
+                    app_name=app_slug,
+                    healthy=False,
+                    llm_tokens=0,
+                )
+                return True
+
             ok, detail = self._healthcheck(
                 str(dep["front_url"]),
                 str(dep["api_url"]),
@@ -545,6 +562,7 @@ class TicketOrchestrator:
 
         max_retries = self._settings.max_pipeline_retries
         output: DeployOutput | None = None
+        unconfirmed_vm = False
         for attempt in range(max_retries + 1):
             try:
                 output = self._call_runner_deploy(
@@ -556,7 +574,11 @@ class TicketOrchestrator:
                 if exc.rolled_back:
                     # The rollback destroyed the whole stack: free the quota slot if one was held.
                     self._db.mark_destroyed(app_name)
-                if attempt < max_retries:
+                    unconfirmed_vm = False
+                elif exc.vm_may_exist:
+                    self._track_unconfirmed_vm(work_item_id, app_name, environment, ttl_hours, exc)
+                    unconfirmed_vm = True
+                if exc.retryable and attempt < max_retries:
                     log.warning(
                         "Pipeline attempt %s/%s failed for ticket #%s (%s): %s. Scheduling retry.",
                         attempt + 1,
@@ -578,7 +600,9 @@ class TicketOrchestrator:
                     if self._settings.pipeline_retry_delay_sec > 0:
                         self._retry_sleep(self._settings.pipeline_retry_delay_sec)
                     continue
-                self._record_pipeline_failure(work_item_id, current_hash, app_name, exc)
+                self._record_pipeline_failure(
+                    work_item_id, current_hash, app_name, exc, unconfirmed_vm=unconfirmed_vm
+                )
                 return True
 
         if output is None:
@@ -632,6 +656,30 @@ class TicketOrchestrator:
         )
         return True
 
+    def _track_unconfirmed_vm(
+        self,
+        work_item_id: int,
+        app_name: str,
+        environment: str,
+        ttl_hours: int | None,
+        exc: PipelineExecutionError,
+    ) -> None:
+        """Count a VM that may exist, so that quota, TTL and /destroy see it."""
+        # An app that is already tracked keeps its known URLs and expiry.
+        if self._db.get_active_deployment(app_name) is None:
+            self._db.mark_deployed(
+                app_name=app_name,
+                work_item_id=work_item_id,
+                public_ip="",
+                front_url="",
+                api_url="",
+                environment=environment,
+                ttl_hours=ttl_hours,
+            )
+        self._audit.log(
+            "unconfirmed_vm_tracked", work_item_id=work_item_id, app_name=app_name, run_id=exc.run_id
+        )
+
     def _ensure_quota_available(
         self, work_item_id: int, current_hash: str, app_name: str, region: str, team: str
     ) -> bool:
@@ -662,7 +710,12 @@ class TicketOrchestrator:
         return True
 
     def _record_pipeline_failure(
-        self, work_item_id: int, current_hash: str, app_name: str, exc: PipelineExecutionError
+        self,
+        work_item_id: int,
+        current_hash: str,
+        app_name: str,
+        exc: PipelineExecutionError,
+        unconfirmed_vm: bool = False,
     ) -> None:
         safe_error = redact_text(str(exc), self._secrets)
         link_part = f" (logs: {exc.run_url})" if exc.run_url else ""
@@ -675,6 +728,11 @@ class TicketOrchestrator:
             audit_event = "pipeline_rolled_back"
         else:
             comment = f"{BOT_MARKER} Echec d'execution du pipeline pour '{app_name}' : {safe_error}{link_part}"
+            if unconfirmed_vm:
+                comment += (
+                    f"\nUne VM existe peut-etre pour '{app_name}' : elle est comptee dans le quota (2 vCPU). "
+                    f"Verifiez que le run est termine, puis commentez '/destroy {app_name}' pour la supprimer."
+                )
             status = "failed"
             audit_event = "pipeline_failed"
         self._post_bot_comment(work_item_id, comment)
@@ -704,6 +762,17 @@ class TicketOrchestrator:
         environment: str = "prod",
         ttl_hours: int | None = None,
     ) -> None:
+        # Record the VM first: a failed comment must not hide it.
+        self._db.mark_deployed(
+            app_name=output.app_name,
+            work_item_id=work_item_id,
+            public_ip=output.public_ip,
+            front_url=output.front_url,
+            api_url=output.api_url,
+            environment=environment,
+            ttl_hours=ttl_hours,
+        )
+
         ticket_row = self._db.get_ticket(work_item_id) or {}
         p_tok = int(ticket_row.get("prompt_tokens") or 0)
         c_tok = int(ticket_row.get("completion_tokens") or 0)
@@ -728,15 +797,6 @@ class TicketOrchestrator:
         if self._settings.update_ticket_state:
             self._ado.transition_state(work_item_id, work_item_type, target_phase="done")
 
-        self._db.mark_deployed(
-            app_name=output.app_name,
-            work_item_id=work_item_id,
-            public_ip=output.public_ip,
-            front_url=output.front_url,
-            api_url=output.api_url,
-            environment=environment,
-            ttl_hours=ttl_hours,
-        )
         self._db.upsert_ticket(
             work_item_id,
             current_hash,

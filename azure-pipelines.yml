@@ -210,8 +210,14 @@ steps:
             rm -f tfplan
             if [ "$APP_PREEXISTS" = "true" ]; then
               echo "##vso[task.logissue type=warning]Redeploy failed on an existing app: no rollback, check it manually."
-            elif terraform state list 2>/dev/null | grep -q .; then
-              echo "Partial apply detected: resources recorded in the state, auto-rollback will clean them."
+            elif STATE=$(terraform state list 2>&1); then
+              if [ -n "$STATE" ]; then
+                echo "Partial apply detected: resources recorded in the state, auto-rollback will clean them."
+                echo "##vso[task.setvariable variable=TF_APPLIED]true"
+              fi
+            elif ! grep -q "No state file was found" <<< "$STATE"; then
+              # State unreadable (network cut): the app is new, so cleaning it up is always safe.
+              echo "State unreadable after a failed apply: auto-rollback armed as a precaution."
               echo "##vso[task.setvariable variable=TF_APPLIED]true"
             fi
             exit 1
@@ -300,6 +306,17 @@ steps:
       - bash: |
           set -euo pipefail
           echo "Auto-rollback triggered for app=${{ parameters.app_name }} (post-apply failure)."
+          OUT="$(Build.ArtifactStagingDirectory)/deploy-output"
+          mkdir -p "$OUT"
+          # Pessimistic report first: if destroy fails, the agent still learns that resources remain.
+          cat > "$OUT/deploy-output.json" <<EOF
+          {
+            "status": "rollback_failed",
+            "app_name": "${{ parameters.app_name }}",
+            "reason": "Auto-rollback did not complete; resources for ${{ parameters.app_name }} may remain."
+          }
+          EOF
+
           cd infra
           terraform destroy -input=false -auto-approve \
             -var "app_name=${{ parameters.app_name }}" \
@@ -308,8 +325,6 @@ steps:
             -var "ssh_public_key=$(cat $(keyDir)/id_inventaire.pub)" \
             -var "ssh_allowed_cidr=$(SSH_CIDR)"
 
-          OUT="$(Build.ArtifactStagingDirectory)/deploy-output"
-          mkdir -p "$OUT"
           cat > "$OUT/deploy-output.json" <<EOF
           {
             "status": "rolled_back",
@@ -318,7 +333,6 @@ steps:
           }
           EOF
           cat "$OUT/deploy-output.json"
-          echo "##vso[task.setvariable variable=ROLLBACK_DONE]true"
           echo "Auto-rollback completed for app=${{ parameters.app_name }}."
         displayName: "4a - Auto-rollback (targeted terraform destroy)"
         condition: and(failed(), eq(variables['TF_APPLIED'], 'true'), eq('${{ parameters.action }}', 'deploy'))
@@ -331,7 +345,7 @@ steps:
       - publish: $(Build.ArtifactStagingDirectory)/deploy-output
         artifact: deploy-output
         displayName: "4a - Publish rollback deploy-output artifact"
-        condition: and(failed(), eq(variables['TF_APPLIED'], 'true'), eq(variables['ROLLBACK_DONE'], 'true'), eq('${{ parameters.action }}', 'deploy'))
+        condition: and(failed(), eq(variables['TF_APPLIED'], 'true'), eq('${{ parameters.action }}', 'deploy'))
 
   - ${{ if eq(parameters.action, 'destroy') }}:
       - bash: |

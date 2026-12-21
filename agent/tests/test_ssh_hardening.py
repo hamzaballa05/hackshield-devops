@@ -139,7 +139,6 @@ def test_pipeline_preserves_security_gate_and_auto_rollback():
     assert "conftest test tfplan.json --policy policy --no-color" in text
     assert "##vso[task.setvariable variable=TF_APPLIED]true" in text
     assert "name: fault_injection" in text
-    assert "##vso[task.setvariable variable=ROLLBACK_DONE]true" in text
 
 
 def test_rego_denies_open_ssh_on_nsg_and_preserves_existing_rules():

@@ -53,7 +53,7 @@ Controlled by:
 - `PIPELINE_RETRY_DELAY_SEC` (default `2` in code, `5` recommended in `.env.example`, minimum `0`)
 
 Behavior in `TicketOrchestrator._handle_deploy`:
-1. On `PipelineExecutionError`, if `attempt < max_pipeline_retries`:
+1. On a retryable `PipelineExecutionError` (see [auto-rollback, section 2.4](auto-rollback.md#24-when-a-vm-may-remain)), if `attempt < max_pipeline_retries`:
    - Logs a warning with the redacted error string.
    - Emits `pipeline_retry_scheduled` to `audit.jsonl` (including `attempt`, `max_retries`, `previous_run_id`, `rolled_back`, and redacted `error`).
    - Waits `pipeline_retry_delay_sec` via injectable `retry_sleep_fn` and triggers one retry.

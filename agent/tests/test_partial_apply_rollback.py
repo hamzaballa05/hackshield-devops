@@ -12,6 +12,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
+import yaml
 
 PIPELINE = Path(__file__).resolve().parents[2] / "azure-pipelines.yml"
 SETVAR = "##vso[task.setvariable variable=TF_APPLIED]true"
@@ -28,12 +29,14 @@ def _apply_snippet() -> str:
     return textwrap.dedent(match.group(0))
 
 
-def _run(tmp_path: Path, state_list_output: str, preexists: str = "false") -> subprocess.CompletedProcess:
+def _run(
+    tmp_path: Path, state_list_output: str, preexists: str = "false", state_exit: int = 0
+) -> subprocess.CompletedProcess:
     fake = tmp_path / "terraform"
     fake.write_text(
         "#!/bin/sh\n"
         'if [ "$1" = "apply" ]; then echo "connection may have been reset" >&2; exit 1; fi\n'
-        f'if [ "$1" = "state" ]; then printf "%s" "{state_list_output}"; exit 0; fi\n'
+        f'if [ "$1" = "state" ]; then printf "%s" "{state_list_output}"; exit {state_exit}; fi\n'
         "exit 0\n",
         encoding="utf-8",
     )
@@ -58,6 +61,40 @@ def test_failed_apply_with_empty_state_does_not_arm_rollback(tmp_path: Path):
     result = _run(tmp_path, "")
     assert result.returncode == 1
     assert SETVAR not in result.stdout
+
+
+@pytest.mark.parametrize(
+    "message, armed",
+    [("connection reset by peer", True), ("No state file was found!", False)],
+)
+def test_unreadable_state_arms_rollback_but_missing_state_does_not(tmp_path: Path, message, armed):
+    result = _run(tmp_path, message, state_exit=1)
+    assert result.returncode == 1
+    assert (SETVAR in result.stdout) is armed
+
+
+@pytest.mark.parametrize("destroy_exit, status", [(0, "rolled_back"), (1, "rollback_failed")])
+def test_rollback_report_tells_whether_resources_remain(tmp_path: Path, destroy_exit, status):
+    steps = yaml.safe_load(PIPELINE.read_text(encoding="utf-8"))["steps"]
+    deploy = next(v for s in steps for k, v in s.items() if "'deploy'" in k)
+    rollback = next(s for s in deploy if "Auto-rollback" in s.get("displayName", ""))
+    publish = next(s for s in deploy if "Publish rollback" in s.get("displayName", ""))
+    # The report must be published in both cases, so under the same condition as the rollback.
+    assert publish["condition"] == rollback["condition"]
+
+    script = re.sub(r"\$\{\{ parameters\.\w+ \}\}", "shop-api", rollback["bash"])
+    script = script.replace("$(Build.ArtifactStagingDirectory)", str(tmp_path / "out"))
+    script = script.replace("$(cat $(keyDir)/id_inventaire.pub)", "key").replace("$(SSH_CIDR)", "x")
+    (tmp_path / "infra").mkdir()
+    fake = tmp_path / "terraform"
+    fake.write_text(f"#!/bin/sh\nexit {destroy_exit}\n", encoding="utf-8")
+    fake.chmod(0o755)
+    env = {**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    result = subprocess.run(["bash", "-c", script], cwd=tmp_path, env=env, capture_output=True, text=True)
+
+    assert result.returncode == destroy_exit, result.stderr
+    report = json.loads((tmp_path / "out/deploy-output/deploy-output.json").read_text(encoding="utf-8"))
+    assert report["status"] == status
 
 
 def test_failed_redeploy_of_existing_app_never_arms_rollback(tmp_path: Path):

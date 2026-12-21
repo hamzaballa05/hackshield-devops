@@ -18,7 +18,7 @@ Targeted auto-rollback solves this automatically:
 A naive `condition: failed()` rollback step is dangerous: if Step 0a (`ci/security_gate.sh`) or Step 3b (`conftest` OPA check) fails on an already-running application, a blind rollback would destroy a healthy live VM.
 
 To prevent this:
-1. Step `3b/4a` sets `TF_APPLIED=true` (`##vso[task.setvariable variable=TF_APPLIED]true`) after `terraform apply -input=false tfplan` succeeds, but only if the plan creates the VM from scratch (`APP_PREEXISTS=false`). If `apply` itself fails part-way (for example a transient network reset while creating the NIC), the step also sets `TF_APPLIED=true`, but only when `terraform state list` shows resources already recorded for this app, so the rollback removes the partial stack instead of leaving orphans. A failure before anything is created (empty state) never arms the rollback.
+1. Step `3b/4a` sets `TF_APPLIED=true` (`##vso[task.setvariable variable=TF_APPLIED]true`) after `terraform apply -input=false tfplan` succeeds, but only if the plan creates the VM from scratch (`APP_PREEXISTS=false`). If `apply` itself fails part-way (for example a transient network reset while creating the NIC), the step also sets `TF_APPLIED=true`, when `terraform state list` shows resources already recorded for this app, or when the state cannot be read (network cut), so the rollback removes the partial stack instead of leaving orphans. A failure before anything is created (empty state) never arms the rollback.
 2. The rollback step runs strictly under:
    ```yaml
    condition: and(failed(), eq(variables['TF_APPLIED'], 'true'), eq('${{ parameters.action }}', 'deploy'))
@@ -33,8 +33,9 @@ To prevent this:
 ### 2.2 Targeted Destroy, Artifact Publication, and Key Cleanup
 
 When rollback executes:
-1. Runs `terraform destroy -input=false -auto-approve` inside `infra/` against the same remote state initialized in Step 3 (`apps/${{ parameters.app_name }}.tfstate`).
-2. Writes `$(Build.ArtifactStagingDirectory)/deploy-output/deploy-output.json` with:
+1. Writes a `deploy-output.json` report with `"status": "rollback_failed"`, replaced in step 3 only if the destroy succeeds.
+2. Runs `terraform destroy -input=false -auto-approve` inside `infra/` against the same remote state initialized in Step 3 (`apps/${{ parameters.app_name }}.tfstate`).
+3. Rewrites `$(Build.ArtifactStagingDirectory)/deploy-output/deploy-output.json` with:
    ```json
    {
      "status": "rolled_back",
@@ -43,8 +44,8 @@ When rollback executes:
    }
    ```
    No `FRONT_URL=` or `API_URL=` lines are printed or published.
-3. Sets `ROLLBACK_DONE=true` and publishes the `deploy-output` artifact.
-4. Step 5 (`rm -rf "$(keyDir)"` with `condition: always()`) always runs last to wipe the temporary SSH key from the runner disk.
+4. Publishes the `deploy-output` artifact, whether the destroy succeeded or not.
+5. Step 5 (`rm -rf "$(keyDir)"` with `condition: always()`) always runs last to wipe the temporary SSH key from the runner disk.
 
 ### 2.3 Agent Handling and `fault_injection` Isolation
 
@@ -52,6 +53,20 @@ When rollback executes:
 - `agent/src/ado_client.py` (`trigger_pipeline`) sends strictly `{app_name, region, team, action}` and never sends `fault_injection`.
 - When a deploy pipeline run finishes with `result=failed`, `AzurePipelineRunner` inspects `deploy-output.json` via `fetch_rollback_info(run_id)`. If `status == "rolled_back"`, it raises `PipelineExecutionError(..., rolled_back=True)`.
 - `TicketOrchestrator` records ticket status `rolled_back` (terminal for the same content hash, no infinite retries), marks the application as destroyed in SQLite, logs `pipeline_rolled_back` in `audit.jsonl`, and posts a failure explanation on Azure Boards without any `FRONT_URL` or `API_URL`.
+
+### 2.4 When a VM May Remain
+
+Some failures leave a VM in Azure, or leave its fate unknown. The agent then records the application as active, without
+URLs, so that quota, TTL and `/destroy` see it. It writes `unconfirmed_vm_tracked` to the audit log and says so on the ticket.
+
+| Situation | New pipeline run |
+|---|---|
+| Rollback failed (`rollback_failed`) or its report cannot be read | Yes, within `MAX_PIPELINE_RETRIES` |
+| Run still going after `PIPELINE_TIMEOUT_SEC` | No, it could overlap the first run |
+| Run canceled | No |
+| Run succeeded but its result cannot be read after 3 attempts | No, the VM is already deployed |
+
+A network error while waiting for a run is not a failure: the agent keeps asking until the timeout.
 
 ## 3. Verification Matrix
 
